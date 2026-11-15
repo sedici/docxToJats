@@ -47,9 +47,12 @@ class Document extends \DOMDocument {
 	/* @var $lists array of DOMElements; contains all article's lists, key -> unique list ID, corresponds to ID in numbering.xml */
 	var $lists = array();
 
-	public function __construct(DOCXArchive $docxArchive) {
+	protected string $citationStyle = 'apa';
+
+	public function __construct(DOCXArchive $docxArchive, string $citationStyle = 'apa') {
 		parent::__construct('1.0', 'utf-8');
 		$this->docxArchive = $docxArchive;
+		$this->citationStyle = $citationStyle;
 		$this->preserveWhiteSpace = false;
 		$this->formatOutput = true;
 
@@ -280,7 +283,7 @@ class Document extends \DOMDocument {
 		$filteredArrayReferences = $this->filterReferences($references);
 
 		//Using ReferencesManager to process references from $filteredArrayReferences and return a JATS dom.
-		$refsManager = new ReferencesManager($this, $this->back, $filteredArrayReferences);
+		$refsManager = new ReferencesManager($this, $this->back, $filteredArrayReferences, $this->citationStyle);
 
 		file_put_contents(
             __DIR__ . '/back.xml',
