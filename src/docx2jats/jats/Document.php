@@ -20,7 +20,6 @@ use docx2jats\objectModel\body\Table;
 use docx2jats\objectModel\DataObject;
 use docx2jats\objectModel\Document as DOCXDocument;
 use ReferencesManager;
-use ReflectionObject;
 
 class Document extends \DOMDocument {
 	/* @var $docxArchive \docx2jats\DOCXArchive */
@@ -249,27 +248,30 @@ class Document extends \DOMDocument {
 		$titleGroupNode->appendChild($articleTitleNode);
 	}
 
-	private function filterReferences($references): array{
-		$filteredReferences = array();
+	/**
+	 * Split the references between the ones processed by the citation parser and the Mendeley
+	 * CSL references ("id":"ITEM-…"), which the parser does not handle.
+	 *
+	 * Both arrays are keyed by the reference id in the document model, the same number used
+	 * in the rid of the citations in the body (Reference::JATS_REF_ID_PREFIX . id).
+	 *
+	 * @return array{0: array<int, string>, 1: array<int, \docx2jats\objectModel\body\Reference>}
+	 */
+	private function filterReferences(array $references): array {
+		$parserReferences = [];
+		$cslReferences = [];
 
 		$pattern = '/"id":"ITEM[^"]*"/';
-		//Getting all references in an array
-		foreach ($references as $reference){
-			//Accessing to 'rawReference' property of $references using ReflectionObject
-			$reflection = new ReflectionObject($reference);
-			$rawReference = $reflection->getProperty('rawReference');
-			$rawReference->setAccessible(true);
-
-			//Obtaining text value of "rawReference"
-			$textReference = $rawReference->getValue($reference);
-
-			//Filtering out unwanted references that have "id":"item-(number)". If $pattern doesn't match with $textReference, this same one is saved in $filteredReferences array.
-			if (!preg_match($pattern, $textReference)) {
-				$filteredReferences[] = $rawReference->getValue($reference);
+		foreach ($references as $reference) {
+			$rawReference = $reference->getRawReference();
+			if (preg_match($pattern, $rawReference)) {
+				$cslReferences[$reference->getId()] = $reference;
+			} else {
+				$parserReferences[$reference->getId()] = $rawReference;
 			}
 		}
 
-		return $filteredReferences;
+		return [$parserReferences, $cslReferences];
 	}
 
 	private function extractParserReferences(): void {
@@ -277,15 +279,50 @@ class Document extends \DOMDocument {
 		$references = $document->getReferences();
 		if (empty($references)) return;
 
-		$filteredArrayReferences = $this->filterReferences($references);
+		[$parserReferences, $cslReferences] = $this->filterReferences($references);
 
-		//Using ReferencesManager to process references from $filteredArrayReferences and return a JATS dom.
-		$refsManager = new ReferencesManager($this, $this->back, $filteredArrayReferences);
+		if (!empty($parserReferences)) {
+			// The citation parser builds the ref-list. It uses the array keys as ids
+			// ("parser_" . key), so the ids are renamed to the ones used by the citations.
+			new ReferencesManager($this, $this->back, $parserReferences);
+			$refList = $this->back->getElementsByTagName('ref-list')->item(0);
+			foreach ($refList->getElementsByTagName('ref') as $refEl) {
+				$id = $refEl->getAttribute('id');
+				if (str_starts_with($id, \JATSReference::JATS_REF_ID_PREFIX)) {
+					$refEl->setAttribute(
+						'id',
+						Reference::JATS_REF_ID_PREFIX . substr($id, strlen(\JATSReference::JATS_REF_ID_PREFIX))
+					);
+				}
+			}
+		} else {
+			$refList = $this->createElement('ref-list');
+			$this->back->appendChild($refList);
+		}
 
-		file_put_contents(
-            __DIR__ . '/back.xml',
-			print_r($this->back->ownerDocument->saveXML($this->back), true)
-		);
+		// Mendeley CSL references are converted from their CSL data, so that their citations do not point to nothing
+		foreach ($cslReferences as $id => $reference) {
+			$referenceEl = new Reference();
+			$this->insertRefInOrder($refList, $referenceEl, $id);
+			$referenceEl->setContent($reference);
+		}
+	}
+
+	/**
+	 * Insert a <ref> keeping the ref-list in the order of the reference ids in the document.
+	 */
+	private function insertRefInOrder(\DOMElement $refList, \DOMElement $refEl, int $id): void {
+		$prefixLength = strlen(Reference::JATS_REF_ID_PREFIX);
+		foreach ($refList->childNodes as $child) {
+			if ($child instanceof \DOMElement && $child->nodeName === 'ref') {
+				$childId = substr($child->getAttribute('id'), $prefixLength);
+				if (ctype_digit($childId) && (int) $childId > $id) {
+					$refList->insertBefore($refEl, $child);
+					return;
+				}
+			}
+		}
+		$refList->appendChild($refEl);
 	}
 
 	private function extractReferences() : void {
