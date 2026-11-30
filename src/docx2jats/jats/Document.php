@@ -249,8 +249,9 @@ class Document extends \DOMDocument {
 	}
 
 	/**
-	 * Split the references between the ones processed by the citation parser and the Mendeley
-	 * CSL references ("id":"ITEM-…"), which the parser does not handle.
+	 * Split the references between the plain-text ones, processed by the citation parser, and the
+	 * ones inserted with a reference manager (Zotero or Mendeley), which already carry their CSL
+	 * data: the parser only understands plain text and would receive the raw CSL JSON.
 	 *
 	 * Both arrays are keyed by the reference id in the document model, the same number used
 	 * in the rid of the citations in the body (Reference::JATS_REF_ID_PREFIX . id).
@@ -261,13 +262,11 @@ class Document extends \DOMDocument {
 		$parserReferences = [];
 		$cslReferences = [];
 
-		$pattern = '/"id":"ITEM[^"]*"/';
 		foreach ($references as $reference) {
-			$rawReference = $reference->getRawReference();
-			if (preg_match($pattern, $rawReference)) {
+			if ($reference->hasStructure() && $reference->getCSL()) {
 				$cslReferences[$reference->getId()] = $reference;
 			} else {
-				$parserReferences[$reference->getId()] = $rawReference;
+				$parserReferences[$reference->getId()] = $reference->getRawReference();
 			}
 		}
 
@@ -300,7 +299,7 @@ class Document extends \DOMDocument {
 			$this->back->appendChild($refList);
 		}
 
-		// Mendeley CSL references are converted from their CSL data, so that their citations do not point to nothing
+		// References from Zotero or Mendeley are converted from their CSL data
 		foreach ($cslReferences as $id => $reference) {
 			$referenceEl = new Reference();
 			$this->insertRefInOrder($refList, $referenceEl, $id);
