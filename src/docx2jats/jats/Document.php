@@ -53,6 +53,16 @@ class Document extends \DOMDocument {
 	 */
 	private $referenceNotices = array();
 
+	/**
+	 * Titles of a references heading, compared in lower case without numbering nor final punctuation
+	 */
+	const REFERENCES_HEADINGS = array(
+		'referencias', 'referencias bibliográficas', 'referencias bibliograficas', 'bibliografía', 'bibliografia',
+		'bibliografía citada', 'obras citadas', 'literatura citada', 'fuentes', 'fuentes citadas',
+		'references', 'reference list', 'bibliography', 'works cited', 'literature cited',
+		'referências', 'referências bibliográficas',
+	);
+
 	public function __construct(DOCXArchive $docxArchive) {
 		parent::__construct('1.0', 'utf-8');
 		$this->docxArchive = $docxArchive;
@@ -68,6 +78,7 @@ class Document extends \DOMDocument {
 		$this->cleanContent();
 		$this->extractMetadata();
 		$this->extractParserReferences();
+		$this->moveReferencesHeading();
 	}
 
 	/**
@@ -363,6 +374,41 @@ class Document extends \DOMDocument {
 				'warnings' => $warnings,
 			);
 		}
+	}
+
+	/**
+	 * The heading of the references in the DOCX ("Referencias", "References"...) is left as an
+	 * empty section of the body, because its paragraphs go to the ref-list. Use it as the title
+	 * of the ref-list instead, so the heading is not repeated.
+	 */
+	private function moveReferencesHeading(): void {
+		$xpath = new \DOMXPath($this);
+		$refList = $xpath->query('/article/back/ref-list[ref]')->item(0);
+		if (!$refList) {
+			return;
+		}
+
+		foreach ($xpath->query('/article/body//sec[title][count(*) = 1][not(normalize-space(text()))]') as $sec) {
+			$title = $xpath->query('title', $sec)->item(0);
+			if (!in_array(self::normalizeHeading($title->textContent), self::REFERENCES_HEADINGS, true)) {
+				continue;
+			}
+
+			if (!$xpath->query('title', $refList)->length) {
+				$refList->insertBefore($title, $refList->firstChild);
+			}
+			$sec->parentNode->removeChild($sec);
+			return;
+		}
+	}
+
+	/**
+	 * Heading text in lower case, without leading numbering ("6.", "VI -") nor final punctuation.
+	 */
+	private static function normalizeHeading(string $text): string {
+		$text = mb_strtolower(trim(preg_replace('/\s+/u', ' ', $text)));
+		$text = preg_replace('/^(\d+(\.\d+)*[.)\-–:]?|[ivxlcdm]+[.)\-–:])\s*/u', '', $text);
+		return trim($text, " \t.:;");
 	}
 
 	/**
