@@ -46,6 +46,13 @@ class Document extends \DOMDocument {
 	/* @var $lists array of DOMElements; contains all article's lists, key -> unique list ID, corresponds to ID in numbering.xml */
 	var $lists = array();
 
+	/**
+	 * Diagnostics of the citation parser for the references that have any, see getReferenceNotices().
+	 * They are not written into the XML.
+	 * @var array
+	 */
+	private $referenceNotices = array();
+
 	public function __construct(DOCXArchive $docxArchive) {
 		parent::__construct('1.0', 'utf-8');
 		$this->docxArchive = $docxArchive;
@@ -61,6 +68,21 @@ class Document extends \DOMDocument {
 		$this->cleanContent();
 		$this->extractMetadata();
 		$this->extractParserReferences();
+	}
+
+	/**
+	 * Diagnostics of the citation parser, one entry per reference that has any:
+	 * [
+	 *   'id' => ref id, 'position' => 1-based position in the ref-list, 'text' => text of the reference,
+	 *   'errors' => sections of the text that could not be parsed ("Author. Title."), the reference
+	 *               then has no element-citation,
+	 *   'warnings' => [['code' => doiNotFound|authorsNotReturned|authorNotFound|authorMismatch,
+	 *                   'message' => string, 'params' => array]], notices of the OpenAlex check: the
+	 *               reference keeps the structure parsed from its text
+	 * ]
+	 */
+	public function getReferenceNotices(): array {
+		return $this->referenceNotices;
 	}
 
 	public function getJatsFile(string $pathToFile) {
@@ -283,7 +305,7 @@ class Document extends \DOMDocument {
 		if (!empty($parserReferences)) {
 			// The citation parser builds the ref-list. It uses the array keys as ids
 			// ("parser_" . key), so the ids are renamed to the ones used by the citations.
-			new ReferencesManager($this, $this->back, $parserReferences);
+			$referencesManager = new ReferencesManager($this, $this->back, $parserReferences);
 			$refList = $this->back->getElementsByTagName('ref-list')->item(0);
 			foreach ($refList->getElementsByTagName('ref') as $refEl) {
 				$id = $refEl->getAttribute('id');
@@ -304,6 +326,42 @@ class Document extends \DOMDocument {
 			$referenceEl = new Reference();
 			$this->insertRefInOrder($refList, $referenceEl, $id);
 			$referenceEl->setContent($reference);
+		}
+
+		if (isset($referencesManager)) {
+			$this->collectReferenceNotices($referencesManager, $refList);
+		}
+	}
+
+	/**
+	 * Keep the diagnostics of the citation parser (unparsed sections, OpenAlex notices) to report
+	 * them to the user instead of writing them into the XML.
+	 */
+	private function collectReferenceNotices(ReferencesManager $referencesManager, \DOMElement $refList): void {
+		$positions = array();
+		$position = 0;
+		foreach ($refList->childNodes as $child) {
+			if ($child instanceof \DOMElement && $child->nodeName === 'ref') {
+				$positions[$child->getAttribute('id')] = ++$position;
+			}
+		}
+
+		foreach ($referencesManager->getJatsList() as $jatsReference) {
+			$errors = $jatsReference->getErrors();
+			$warnings = $jatsReference->getWarnings();
+			if ($errors === '' && empty($warnings)) {
+				continue;
+			}
+			$refEl = $jatsReference->getRefElement();
+			$mixedCitation = $refEl->getElementsByTagName('mixed-citation')->item(0);
+			$id = $refEl->getAttribute('id');
+			$this->referenceNotices[] = array(
+				'id' => $id,
+				'position' => $positions[$id] ?? null,
+				'text' => $mixedCitation ? trim($mixedCitation->textContent) : '',
+				'errors' => $errors,
+				'warnings' => $warnings,
+			);
 		}
 	}
 
