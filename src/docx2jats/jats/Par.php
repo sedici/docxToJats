@@ -12,6 +12,7 @@
 use docx2jats\objectModel\body\Field;
 use docx2jats\objectModel\DataObject;
 use docx2jats\objectModel\body\Formula as FormulaObject;
+use docx2jats\objectModel\body\NoteReference;
 use docx2jats\jats\Text as JatsText;
 
 class Par extends Element {
@@ -26,6 +27,10 @@ class Par extends Element {
 		foreach ($this->getDataObject()->getContent() as $content) {
 			if ($content instanceof FormulaObject) {
 				$this->appendChild(Formula::createInline($this->ownerDocument, $content));
+				$openParentheses = 0;
+				$prevTextRefs = [];
+			} elseif ($content instanceof NoteReference) {
+				Note::appendReference($this, $content->getNote());
 				$openParentheses = 0;
 				$prevTextRefs = [];
 			} elseif (get_class($content) === 'docx2jats\objectModel\body\Field') {

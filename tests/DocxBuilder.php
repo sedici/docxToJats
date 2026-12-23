@@ -17,7 +17,7 @@ class DocxBuilder {
 		'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" ' .
 		'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"';
 
-	/** @var array other parts: 'footnotes' | 'endnotes' | 'styles' => inner XML, 'rels' => relationships */
+	/** @var array other parts: 'footnotes' | 'endnotes' | 'styles' => inner XML, 'rels', 'footnotes.rels', 'endnotes.rels' => relationships */
 	private $parts;
 	private $body;
 
@@ -55,6 +55,9 @@ class DocxBuilder {
 		$rels = '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">';
 		$zip->addFromString('_rels/.rels', $rels . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
 		$zip->addFromString('word/_rels/document.xml.rels', $rels . ($this->parts['rels'] ?? '') . '</Relationships>');
+		foreach (['footnotes', 'endnotes'] as $part) {
+			if (isset($this->parts["$part.rels"])) $zip->addFromString("word/_rels/$part.xml.rels", $rels . $this->parts["$part.rels"] . '</Relationships>');
+		}
 		$zip->addFromString('word/styles.xml', '<w:styles ' . self::NS . '>' . ($this->parts['styles'] ?? '') . '</w:styles>');
 		$zip->addFromString('word/document.xml', '<w:document ' . self::NS . '><w:body>' . $this->body . '</w:body></w:document>');
 		$zip->close();

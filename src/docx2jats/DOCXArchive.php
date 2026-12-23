@@ -16,6 +16,8 @@ class DOCXArchive extends \ZipArchive {
 	public const CONTENT_TYPES_PATH = '[Content_Types].xml';
 	public const CONTENT_TYPE_DOCUMENT_MAIN = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml';
 	public const CONTENT_TYPE_STYLES = 'application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml';
+	public const CONTENT_TYPE_FOOTNOTES = 'application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml';
+	public const CONTENT_TYPE_ENDNOTES = 'application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml';
 	public const CONTENT_TYPE_SETTINGS = 'application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml';
 	public const CONTENT_TYPE_NUMBERING = 'application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml';
 	public const CONTENT_TYPE_CUSTOM_PROP = 'application/vnd.openxmlformats-officedocument.custom-properties+xml';
@@ -54,6 +56,10 @@ class DOCXArchive extends \ZipArchive {
 			$partRelationshipsPath = $this->getRealFileDocumentPath('word/_rels/document.xml.rels', self::CONTENT_TYPE_RELATIONSHIPS, $ooxmlDocumentPath);
 			$partRelationships = $this->transformToXml($partRelationshipsPath);
 
+			foreach ([self::CONTENT_TYPE_FOOTNOTES, self::CONTENT_TYPE_ENDNOTES] as $contentType) {
+				if ($this->ooxmlDocument) $this->importNotes($contentType, $partRelationships);
+			}
+
 			// Style names used in the document, styles should be checked recursively, see docx2jats\objectModel\Document::getBuiltinStyle
 			$stylePath = $this->getRealFileDocumentPath('word/styles.xml', self::CONTENT_TYPE_STYLES);
 			$styles = $this->transformToXml($stylePath);
@@ -83,6 +89,41 @@ class DOCXArchive extends \ZipArchive {
 			$document = new Document($params);
 
 			$this->document = $document;
+		}
+	}
+
+	/**
+	 * Footnotes and endnotes are in their own parts. They are added after the body of the main document, so that they
+	 * are read in the same way as the rest of the text; the ids of their relationships and bookmarks, which are
+	 * unique only inside each part, are renamed.
+	 */
+	private function importNotes(string $contentType, ?\DOMDocument &$partRelationships): void {
+		$path = null;
+		foreach ($this->contentType->getElementsByTagName('Override') as $override) {
+			if ($override->getAttribute('ContentType') === $contentType) $path = ltrim($override->getAttribute('PartName'), '/');
+		}
+		$notes = $path ? $this->transformToXml($path) : null;
+		if (!$notes || !$notes->documentElement) return;
+		DOCXNormalizer::normalize($notes);
+
+		$prefix = pathinfo($path)['filename'] . '_';
+		$xpath = new \DOMXPath($notes);
+		foreach ($xpath->query('//@r:id | //@r:embed | //@r:link | //w:bookmarkStart/@w:id | //w:bookmarkEnd/@w:id') as $id) {
+			$id->nodeValue = $prefix . $id->nodeValue;
+		}
+		$this->ooxmlDocument->documentElement->appendChild($this->ooxmlDocument->importNode($notes->documentElement, true));
+
+		$relationships = $this->transformToXml(pathinfo($path)['dirname'] . '/_rels/' . basename($path) . '.rels');
+		if (!$relationships || !$relationships->documentElement) return;
+		foreach ($relationships->getElementsByTagName('Relationship') as $relationship) {
+			$relationship->setAttribute('Id', $prefix . $relationship->getAttribute('Id'));
+		}
+		if (!$partRelationships) {
+			$partRelationships = $relationships;
+			return;
+		}
+		foreach ($relationships->getElementsByTagName('Relationship') as $relationship) {
+			$partRelationships->documentElement->appendChild($partRelationships->importNode($relationship, true));
 		}
 	}
 

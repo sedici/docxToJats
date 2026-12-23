@@ -32,7 +32,7 @@ class Text extends DataObject {
 	public function __construct(\DOMElement $domElement, Document $ownerDocument) {
 		parent::__construct($domElement, $ownerDocument);
 		$this->properties = $this->setProperties('w:rPr/child::node()');
-		$this->text = $this->setText('w:t');
+		$this->text = $this->setText('w:t|w:tab|w:br|w:cr|w:noBreakHyphen');
 		$this->type = $this->setType();
 		$this->setBookmarks();
 	}
@@ -46,7 +46,17 @@ class Text extends DataObject {
 		$contentNodes = $this->getXpath()->evaluate($xpathExpression, $this->getDomElement());
 		/* @var $contentNode \DOMElement */
 		foreach ($contentNodes as $contentNode) {
-			$stringText = $stringText . $contentNode->nodeValue;
+			switch ($contentNode->nodeName) {
+				case 'w:t':
+					$stringText .= $contentNode->nodeValue;
+					break;
+				case 'w:noBreakHyphen':
+					$stringText .= '-';
+					break;
+				default:
+					// Line breaks and tabs separate words
+					if (!preg_match('/\s$/u', $stringText)) $stringText .= ' ';
+			}
 		}
 
 		return $stringText;

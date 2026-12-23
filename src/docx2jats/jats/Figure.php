@@ -49,6 +49,7 @@ class Figure extends Element {
 				$refEl->setAttribute('rid', implode(' ', array_map(fn($id) => Reference::JATS_REF_ID_PREFIX . $id, $refIds)));
 				$title->appendChild($refEl);
 			}
+			foreach ($dataObject->getNotes() as $note) Note::appendReference($title, $note);
 			$captionNode->appendChild($title);
 		}
 
@@ -70,5 +71,11 @@ class Figure extends Element {
 		}
 
 		$figureNode->setAttribute("xlink:href", $pathInfo['basename']);
+
+		if (($altText = $dataObject->getAltText()) !== '') {
+			$altNode = $this->ownerDocument->createElement('alt-text');
+			$altNode->appendChild($this->ownerDocument->createTextNode($altText));
+			$figureNode->appendChild($altNode);
+		}
 	}
 }

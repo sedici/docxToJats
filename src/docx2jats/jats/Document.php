@@ -243,6 +243,13 @@ class Document extends \DOMDocument {
 							}
 						}
 						break;
+					case "docx2jats\objectModel\body\Quote":
+						foreach ($sectionsOrBody as $section) {
+							if ($contentId === $section->getAttribute('id') || $section->nodeName === "body") {
+								Quote::append($section, $content);
+							}
+						}
+						break;
 					case "docx2jats\objectModel\body\Image":
 						foreach ($sectionsOrBody as $section) {
 							if ($contentId === $section->getAttribute('id') || $section->nodeName === "body") {
@@ -254,6 +261,7 @@ class Document extends \DOMDocument {
 				}
 			}
 		}
+		Note::appendGroup($this->back, $document->getNotes());
 	}
 
 	/*

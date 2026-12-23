@@ -116,8 +116,7 @@ class Par extends DataObject {
 					if ($field->getFldCharRefId()) $this->fldCharRefPos[] = count($content)-1;
 					$field = null;
 				} else {
-					$text = new Text($contentNode, $this->getOwnerDocument());
-					$content[] = $text;
+					array_push($content, ...$this->readRun($contentNode));
 				}
 			} elseif ($contentNode->nodeName === "w:hyperlink") {
 				$children = $this->getXpath()->query('child::node()', $contentNode);
@@ -427,6 +426,28 @@ class Par extends DataObject {
 	 */
 	public function getNumberingType(): int {
 		return $this->numberingType;
+	}
+
+	/**
+	 * Text of a run and, if it has any, the mark of a note
+	 */
+	private function readRun(\DOMElement $run): array {
+		$text = new Text($run, $this->getOwnerDocument());
+		$reference = $this->getXpath()->query('w:footnoteReference|w:endnoteReference', $run)[0];
+		$note = $reference ? $this->getOwnerDocument()->getNote($reference) : null;
+		if (!$note) return [$text];
+		$noteReference = new NoteReference($run, $this->getOwnerDocument(), $note, $this);
+		// With a custom mark ("*") the text of the run is the mark: notes are numbered
+		$hasCustomMark = in_array($reference->getAttribute('w:customMarkFollows'), ['1', 'true', 'on'], true);
+		return $hasCustomMark || $text->getContent() === '' ? [$noteReference] : [$text, $noteReference];
+	}
+
+	/** Whether the paragraph has nothing to show */
+	public function isEmpty(): bool {
+		foreach ($this->text as $item) {
+			if (trim(self::plainText($item)) !== '') return false;
+		}
+		return true;
 	}
 
 	public function toString(): string {

@@ -28,7 +28,7 @@ abstract class Element extends \DOMElement {
 
 				$types = $dataObject->getType();
 				// Create title tag; title shouldn't be placed inside the table cell
-				if (in_array(Par::DOCX_PAR_HEADING, $types) && get_class($dataObject->getParent()) !== "docx2jats\objectModel\body\Cell") {
+				if (in_array(Par::DOCX_PAR_HEADING, $types) && !in_array(get_class($dataObject->getParent()), ["docx2jats\\objectModel\\body\\Cell", "docx2jats\\objectModel\\body\\Note"], true)) {
 					$name = "title";
 				} else {
 					$name = "p";

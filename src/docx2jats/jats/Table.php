@@ -50,6 +50,7 @@ class Table extends Element {
 				$title->appendChild($refEl);
 	        }
 
+			foreach ($dataObject->getNotes() as $note) Note::appendReference($title, $note);
 			$captionNode->appendChild($title);
 		}
 
