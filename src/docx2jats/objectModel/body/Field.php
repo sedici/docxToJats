@@ -42,6 +42,12 @@ class Field extends DataObject {
 	public $figureIdRef = 0;
 
 	/**
+	 * @var $formulaIdRef int
+	 * @brief the reference to an equation that the field contains
+	 */
+	public $formulaIdRef = 0;
+
+	/**
 	 * @param Par|InfoBlock $parent
 	 */
 	public function __construct(\DOMElement $domElement, Document $ownerDocument, DataObject $parent) {
@@ -84,6 +90,7 @@ class Field extends DataObject {
 	 */
 	private function processRuns() {
 		$resultText = false;
+		$instruction = '';
 		foreach ($this->rawRuns as $run) {
 			$fieldNode = Document::$xpath->query('w:fldChar', $run)[0];
 			if ($fieldNode && $fieldNode->hasAttribute('w:fldCharType') && $fieldNode->getAttribute('w:fldCharType') === 'separate') {
@@ -91,36 +98,41 @@ class Field extends DataObject {
 			}
 
 			if (!$resultText) {
-				$instructionNode = Document::$xpath->query('w:instrText', $run)[0];
-				if ($instructionNode) {
-					$instructionString = $instructionNode->nodeValue;
-					$this->instructions[] = $instructionString;
-					// Check if Zotero/Mendeley Citation
-					if (strpos($instructionString, 'CSL_CITATION') !== false) {
-						$this->type = self::DOCX_FIELD_CSL;
-						$rawCSL = $this->extractRawCSL($instructionString);
-						$references = Reference::findRefsCSL($rawCSL);
-						$this->plainCit = Reference::findPlainCit($rawCSL);
-						foreach ($references as $reference) {
-							$reference->isZoteroCSL = $this->isZoteroCSL();
-							if (!$ref = Reference::cslExists($reference, $this->getOwnerDocument())) {
-								$this->getOwnerDocument()->addReference($reference);
-								$this->refIds[] = $reference->getId();
-							} else {
-								$this->refIds[] = $ref->getId();
-							}
-						}
-					}
-					// Check if Link to the Bookmark (only Tables and Figures are supported)
-					elseif (strpos($instructionString, 'REF') !== false) {
-						$this->getParent()->hasBookmarks = true;
-						$this->type = self::DOCX_FIELD_BOOKMARK_REF;
-						$this->fldCharRefId = $this->extractRefID($instructionString);
-					}
+				// Word may split a long instruction, such as the data of a citation, into several runs
+				foreach (Document::$xpath->query('w:instrText', $run) as $instructionNode) {
+					$instruction .= $instructionNode->nodeValue;
 				}
 			} else {
 				$this->content[] = new Text($run, $this->getOwnerDocument());
 			}
+		}
+		if ($instruction !== '') $this->processInstruction($instruction);
+	}
+
+	private function processInstruction(string $instruction): void {
+		$this->instructions[] = $instruction;
+		// Check if Zotero/Mendeley Citation
+		if (strpos($instruction, 'CSL_CITATION') !== false) {
+			$rawCSL = $this->extractRawCSL($instruction);
+			$references = Reference::findRefsCSL($rawCSL);
+			if (empty($references)) return; // unreadable data: the text of the citation is kept
+			$this->type = self::DOCX_FIELD_CSL;
+			$this->plainCit = Reference::findPlainCit($rawCSL);
+			foreach ($references as $reference) {
+				$reference->isZoteroCSL = $this->isZoteroCSL();
+				if (!$ref = Reference::cslExists($reference, $this->getOwnerDocument())) {
+					$this->getOwnerDocument()->addReference($reference);
+					$this->refIds[] = $reference->getId();
+				} else {
+					$this->refIds[] = $ref->getId();
+				}
+			}
+		}
+		// Check if Link to the Bookmark (only Tables and Figures are supported)
+		elseif (strpos($instruction, 'REF') !== false) {
+			$this->getParent()->hasBookmarks = true;
+			$this->type = self::DOCX_FIELD_BOOKMARK_REF;
+			$this->fldCharRefId = $this->extractRefID($instruction);
 		}
 	}
 

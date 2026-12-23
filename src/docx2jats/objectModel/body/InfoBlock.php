@@ -20,6 +20,8 @@ abstract class InfoBlock extends DataObject
     protected $label = null;
     protected $title = null;
     protected $bookmarkIds = array();
+    /** @var Note[] notes with their mark in the caption */
+    protected $notes = array();
     protected $bookmarkText = ''; // TODO Check if there are situation where bookmark text is needed for JATS
 
     /**
@@ -51,6 +53,10 @@ abstract class InfoBlock extends DataObject
 			if (count($this->refIds) > $refCount) continue; // Don't parse text if a text run
 
 	        $title .= $textNodes[0]->nodeValue;
+        }
+
+        foreach (Document::$xpath->query('./w:r/w:footnoteReference|./w:r/w:endnoteReference', $el) as $reference) {
+            if ($note = $this->getOwnerDocument()->getNote($reference)) $this->notes[] = $note;
         }
 
         $labelNumber = Document::$xpath->query('./w:fldSimple//w:t', $el)[0];
@@ -90,6 +96,12 @@ abstract class InfoBlock extends DataObject
     public function getBookmarkIds(): array
     {
         return $this->bookmarkIds;
+    }
+
+    /** @return Note[] */
+    public function getNotes(): array
+    {
+        return $this->notes;
     }
 
     public function hasReferences(): bool

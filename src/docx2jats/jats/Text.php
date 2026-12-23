@@ -45,6 +45,9 @@ class Text {
 					case ObjectText::DOCX_TEXT_EXTLINK:
 						$typeArray[] = "ext-link";
 						break;
+					case ObjectText::DOCX_TEXT_STRIKETHROUGH:
+						$typeArray[] = "strike";
+						break;
 				}
 			}
 		}

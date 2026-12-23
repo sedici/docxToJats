@@ -61,7 +61,7 @@ class Par extends DataObject {
 		parent::__construct($domElement, $ownerDocument, $parent);
 		$this->defineType();
 		$this->properties = $this->setProperties('w:pPr/child::node()');
-		$this->text = $this->setContent('w:r|w:hyperlink');
+		$this->text = $this->setContent('w:r|w:hyperlink|w:fldSimple|m:oMath|m:oMathPara/m:oMath');
 		$this->type = $this->defineType();
 		$this->headingLevel = $this->setHeadingLevel();
 		$this->numberingLevel = $this->setNumberingLevel();
@@ -116,8 +116,7 @@ class Par extends DataObject {
 					if ($field->getFldCharRefId()) $this->fldCharRefPos[] = count($content)-1;
 					$field = null;
 				} else {
-					$text = new Text($contentNode, $this->getOwnerDocument());
-					$content[] = $text;
+					array_push($content, ...$this->readRun($contentNode));
 				}
 			} elseif ($contentNode->nodeName === "w:hyperlink") {
 				$children = $this->getXpath()->query('child::node()', $contentNode);
@@ -127,10 +126,83 @@ class Par extends DataObject {
 					$href->setLink();
 					$content[] = $href;
 				}
+			} elseif ($contentNode->nodeName === "w:fldSimple") {
+				// Field in one element, e.g. the number of an equation: its text is part of the paragraph
+				foreach ($this->getXpath()->query('w:r', $contentNode) as $run) {
+					$content[] = new Text($run, $this->getOwnerDocument());
+				}
+			} elseif (!$field && $contentNode->localName === 'oMath') {
+				$formula = new Formula($contentNode, $this->getOwnerDocument(), $this);
+				if ($formula->getContent() !== '') $content[] = $formula;
 			}
 		}
 
 		return $content;
+	}
+
+	/**
+	 * Split the paragraph at the equations that are in their own line, which are not part of a
+	 * paragraph in JATS. An equation is in its own line if Word shows it that way or if there is
+	 * nothing else in the paragraph but its number: "E = mc²    (1)".
+	 *
+	 * @return DataObject[] paragraphs and formulas, in order; only this paragraph if there is nothing to split
+	 */
+	public function splitFormulas(): array {
+		$formulas = array_filter($this->text, fn ($item) => $item instanceof Formula);
+		if (empty($formulas) || !in_array(self::DOCX_PAR_REGULAR, $this->type)) return [$this];
+
+		$rest = '';
+		foreach ($this->text as $item) {
+			if (!$item instanceof Formula) $rest .= self::plainText($item);
+		}
+		$label = Formula::parseLabel($rest);
+		$isAlone = trim($rest) === '' || $label !== null;
+		if ($isAlone) {
+			if ($label !== null) end($formulas)->setLabel($label);
+			$this->setFormulaBookmarks(end($formulas));
+			return array_values($formulas);
+		}
+
+		$blocks = [];
+		$items = [];
+		$flush = function () use (&$blocks, &$items) {
+			$text = implode('', array_map(fn ($item) => $item instanceof Formula ? 'x' : self::plainText($item), $items));
+			if (trim($text) !== '') {
+				$par = clone $this;
+				$par->text = $items;
+				$par->fldCharRefPos = array_keys(array_filter($items, fn ($item) => $item instanceof Field && $item->getFldCharRefId()));
+				$blocks[] = $par;
+			}
+			$items = [];
+		};
+		foreach ($this->text as $item) {
+			if ($item instanceof Formula && $item->isBlock()) {
+				$flush();
+				$blocks[] = $item;
+			} else {
+				$items[] = $item;
+			}
+		}
+		if (empty($blocks)) return [$this];
+		$flush();
+		return $blocks;
+	}
+
+	/** Text of a text run or field */
+	private static function plainText($item): string {
+		if ($item instanceof Field) {
+			$text = '';
+			foreach ($item->getContent() as $run) $text .= $run->getContent();
+			// A citation has no text here, but it is content
+			return $item->getType() === Field::DOCX_FIELD_CSL ? 'x' : $text;
+		}
+		return $item->getContent();
+	}
+
+	private function setFormulaBookmarks(Formula $formula): void {
+		$names = [];
+		foreach ($this->getXpath()->query('w:bookmarkStart/@w:name', $this->getDomElement()) as $name) $names[] = $name->nodeValue;
+		$formula->setBookmarkIds($names);
 	}
 
 	/**
@@ -354,6 +426,28 @@ class Par extends DataObject {
 	 */
 	public function getNumberingType(): int {
 		return $this->numberingType;
+	}
+
+	/**
+	 * Text of a run and, if it has any, the mark of a note
+	 */
+	private function readRun(\DOMElement $run): array {
+		$text = new Text($run, $this->getOwnerDocument());
+		$reference = $this->getXpath()->query('w:footnoteReference|w:endnoteReference', $run)[0];
+		$note = $reference ? $this->getOwnerDocument()->getNote($reference) : null;
+		if (!$note) return [$text];
+		$noteReference = new NoteReference($run, $this->getOwnerDocument(), $note, $this);
+		// With a custom mark ("*") the text of the run is the mark: notes are numbered
+		$hasCustomMark = in_array($reference->getAttribute('w:customMarkFollows'), ['1', 'true', 'on'], true);
+		return $hasCustomMark || $text->getContent() === '' ? [$noteReference] : [$text, $noteReference];
+	}
+
+	/** Whether the paragraph has nothing to show */
+	public function isEmpty(): bool {
+		foreach ($this->text as $item) {
+			if (trim(self::plainText($item)) !== '') return false;
+		}
+		return true;
 	}
 
 	public function toString(): string {

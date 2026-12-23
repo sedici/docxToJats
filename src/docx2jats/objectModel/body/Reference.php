@@ -106,10 +106,9 @@ class Reference {
 	 */
 	public static function cslExists(Reference $refToCompare, Document $document) : ?Reference {
 
-		$refToCompareId = $refToCompare->getCslId();
 		foreach ($document->getReferences() as $reference) {
-			// Just compare by ID, it's enough for Zotero
-			if ($reference->getCslId() == $refToCompareId && $refToCompare->isZoteroCSL) {
+			if (!$reference->getCSL()) continue; // plain text
+			if (self::isSameItem($refToCompare, $reference)) {
 				return $reference;
 				// Compare raw references for Mendeley
 			} elseif (Reference::isCslMendeleySimilar($refToCompare, $reference)) {
@@ -118,6 +117,43 @@ class Reference {
 		}
 
 		return null;
+	}
+
+	/**
+	 * The id of an item is a number of the Zotero library of each author: in a document with several
+	 * authors, two items may have the same one. The URIs identify the item, if it has them. The ids of
+	 * Mendeley Desktop (ITEM-1, ITEM-2...) are only unique inside each citation.
+	 */
+	private static function isSameItem(Reference $a, Reference $b): bool {
+		$uris = (array) ($a->getCSL()->uris ?? $a->getCSL()->uri ?? []);
+		$otherUris = (array) ($b->getCSL()->uris ?? $b->getCSL()->uri ?? []);
+		if ($uris && $otherUris) return (bool) array_intersect($uris, $otherUris);
+		return $a->isZoteroCSL && $a->getCslId() === $b->getCslId();
+	}
+
+	/**
+	 * Whether a plain-text reference is the same work as this one, which has CSL data: it has its DOI,
+	 * or its title, year and first author
+	 */
+	public function isDescribedBy(string $text): bool {
+		$data = $this->csl->itemData ?? null;
+		if (!$data) return false;
+		$doi = preg_replace('~^(https?://(dx\.)?doi\.org/|doi:\s*)~i', '', trim((string) ($data->DOI ?? '')));
+		if ($doi !== '' && preg_match('~' . preg_quote($doi, '~') . '(?![\w/-]|\.\w)~iu', $text)) return true;
+
+		$words = self::normalize($text);
+		$title = self::normalize(strip_tags((string) ($data->title ?? '')));
+		if ($title === '  ' || !str_contains($words, $title)) return false;
+		$year = $data->issued->{'date-parts'}[0][0] ?? null;
+		if ($year && !preg_match('/(?<!\d)' . (int) $year . '(?!\d)/', $text)) return false;
+		$author = $data->author[0] ?? null;
+		$name = self::normalize((string) ($author->family ?? $author->literal ?? ''));
+		return $name === '  ' || str_contains($words, $name);
+	}
+
+	/** Words in lower case, separated by one space, with a space at both ends */
+	private static function normalize(string $text): string {
+		return ' ' . trim(preg_replace('/[^\p{L}\p{N}]+/u', ' ', mb_strtolower(html_entity_decode($text), 'UTF-8'))) . ' ';
 	}
 
 	public function setId(int $id) {

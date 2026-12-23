@@ -20,7 +20,6 @@ use docx2jats\objectModel\body\Table;
 use docx2jats\objectModel\DataObject;
 use docx2jats\objectModel\Document as DOCXDocument;
 use ReferencesManager;
-use ReflectionObject;
 
 class Document extends \DOMDocument {
 	/* @var $docxArchive \docx2jats\DOCXArchive */
@@ -47,9 +46,30 @@ class Document extends \DOMDocument {
 	/* @var $lists array of DOMElements; contains all article's lists, key -> unique list ID, corresponds to ID in numbering.xml */
 	var $lists = array();
 
-	public function __construct(DOCXArchive $docxArchive) {
+	/**
+	 * Diagnostics of the citation parser for the references that have any, see getReferenceNotices().
+	 * They are not written into the XML.
+	 * @var array
+	 */
+	private $referenceNotices = array();
+
+	/**
+	 * Titles of a references heading, compared in lower case without numbering nor final punctuation
+	 */
+	const REFERENCES_HEADINGS = array(
+		'referencias', 'referencias bibliográficas', 'referencias bibliograficas', 'bibliografía', 'bibliografia',
+		'bibliografía citada', 'obras citadas', 'literatura citada', 'fuentes', 'fuentes citadas',
+		'references', 'reference list', 'bibliography', 'works cited', 'literature cited',
+		'referências', 'referências bibliográficas',
+	);
+
+	/** @var string style of the references written as text: 'apa' or 'ieee' */
+	protected string $citationStyle = 'apa';
+
+	public function __construct(DOCXArchive $docxArchive, string $citationStyle = 'apa') {
 		parent::__construct('1.0', 'utf-8');
 		$this->docxArchive = $docxArchive;
+		$this->citationStyle = $citationStyle;
 		$this->preserveWhiteSpace = false;
 		$this->formatOutput = true;
 
@@ -62,6 +82,22 @@ class Document extends \DOMDocument {
 		$this->cleanContent();
 		$this->extractMetadata();
 		$this->extractParserReferences();
+		$this->moveReferencesHeading();
+	}
+
+	/**
+	 * Diagnostics of the citation parser, one entry per reference that has any:
+	 * [
+	 *   'id' => ref id, 'position' => 1-based position in the ref-list, 'text' => text of the reference,
+	 *   'errors' => sections of the text that could not be parsed ("Author. Title."), the reference
+	 *               then has no element-citation,
+	 *   'warnings' => [['code' => doiNotFound|authorsNotReturned|authorNotFound|authorMismatch,
+	 *                   'message' => string, 'params' => array]], notices of the OpenAlex check: the
+	 *               reference keeps the structure parsed from its text
+	 * ]
+	 */
+	public function getReferenceNotices(): array {
+		return $this->referenceNotices;
 	}
 
 	public function getJatsFile(string $pathToFile) {
@@ -204,6 +240,20 @@ class Document extends \DOMDocument {
 							}
 						}
 						break;
+					case "docx2jats\objectModel\body\Formula":
+						foreach ($sectionsOrBody as $section) {
+							if ($contentId === $section->getAttribute('id') || $section->nodeName === "body") {
+								$section->appendChild(Formula::createDisplay($this, $content));
+							}
+						}
+						break;
+					case "docx2jats\objectModel\body\Quote":
+						foreach ($sectionsOrBody as $section) {
+							if ($contentId === $section->getAttribute('id') || $section->nodeName === "body") {
+								Quote::append($section, $content);
+							}
+						}
+						break;
 					case "docx2jats\objectModel\body\Image":
 						foreach ($sectionsOrBody as $section) {
 							if ($contentId === $section->getAttribute('id') || $section->nodeName === "body") {
@@ -215,6 +265,7 @@ class Document extends \DOMDocument {
 				}
 			}
 		}
+		Note::appendGroup($this->back, $document->getNotes());
 	}
 
 	/*
@@ -249,27 +300,29 @@ class Document extends \DOMDocument {
 		$titleGroupNode->appendChild($articleTitleNode);
 	}
 
-	private function filterReferences($references): array{
-		$filteredReferences = array();
+	/**
+	 * Split the references between the plain-text ones, processed by the citation parser, and the
+	 * ones inserted with a reference manager (Zotero or Mendeley), which already carry their CSL
+	 * data: the parser only understands plain text and would receive the raw CSL JSON.
+	 *
+	 * Both arrays are keyed by the reference id in the document model, the same number used
+	 * in the rid of the citations in the body (Reference::JATS_REF_ID_PREFIX . id).
+	 *
+	 * @return array{0: array<int, string>, 1: array<int, \docx2jats\objectModel\body\Reference>}
+	 */
+	private function filterReferences(array $references): array {
+		$parserReferences = [];
+		$cslReferences = [];
 
-		$pattern = '/"id":"ITEM[^"]*"/';
-		//Getting all references in an array
-		foreach ($references as $reference){
-			//Accessing to 'rawReference' property of $references using ReflectionObject
-			$reflection = new ReflectionObject($reference);
-			$rawReference = $reflection->getProperty('rawReference');
-			$rawReference->setAccessible(true);
-
-			//Obtaining text value of "rawReference"
-			$textReference = $rawReference->getValue($reference);
-
-			//Filtering out unwanted references that have "id":"item-(number)". If $pattern doesn't match with $textReference, this same one is saved in $filteredReferences array.
-			if (!preg_match($pattern, $textReference)) {
-				$filteredReferences[] = $rawReference->getValue($reference);
+		foreach ($references as $reference) {
+			if ($reference->hasStructure() && $reference->getCSL()) {
+				$cslReferences[$reference->getId()] = $reference;
+			} else {
+				$parserReferences[$reference->getId()] = $reference->getRawReference();
 			}
 		}
 
-		return $filteredReferences;
+		return [$parserReferences, $cslReferences];
 	}
 
 	private function extractParserReferences(): void {
@@ -277,10 +330,121 @@ class Document extends \DOMDocument {
 		$references = $document->getReferences();
 		if (empty($references)) return;
 
-		$filteredArrayReferences = $this->filterReferences($references);
+		[$parserReferences, $cslReferences] = $this->filterReferences($references);
 
-		//Using ReferencesManager to process references from $filteredArrayReferences and return a JATS dom.
-		$refsManager = new ReferencesManager($this, $this->back, $filteredArrayReferences);
+		if (!empty($parserReferences)) {
+			// The citation parser builds the ref-list. It uses the array keys as ids
+			// ("parser_" . key), so the ids are renamed to the ones used by the citations.
+			$referencesManager = new ReferencesManager($this, $this->back, $parserReferences, $this->citationStyle);
+			$refList = $this->back->getElementsByTagName('ref-list')->item(0);
+			foreach ($refList->getElementsByTagName('ref') as $refEl) {
+				$id = $refEl->getAttribute('id');
+				if (str_starts_with($id, \JATSReference::JATS_REF_ID_PREFIX)) {
+					$refEl->setAttribute(
+						'id',
+						Reference::JATS_REF_ID_PREFIX . substr($id, strlen(\JATSReference::JATS_REF_ID_PREFIX))
+					);
+				}
+			}
+		} else {
+			$refList = $this->createElement('ref-list');
+			$this->back->appendChild($refList);
+		}
+
+		// References from Zotero or Mendeley are converted from their CSL data
+		foreach ($cslReferences as $id => $reference) {
+			$referenceEl = new Reference();
+			$this->insertRefInOrder($refList, $referenceEl, $id);
+			$referenceEl->setContent($reference);
+		}
+
+		if (isset($referencesManager)) {
+			$this->collectReferenceNotices($referencesManager, $refList);
+		}
+	}
+
+	/**
+	 * Keep the diagnostics of the citation parser (unparsed sections, OpenAlex notices) to report
+	 * them to the user instead of writing them into the XML.
+	 */
+	private function collectReferenceNotices(ReferencesManager $referencesManager, \DOMElement $refList): void {
+		$positions = array();
+		$position = 0;
+		foreach ($refList->childNodes as $child) {
+			if ($child instanceof \DOMElement && $child->nodeName === 'ref') {
+				$positions[$child->getAttribute('id')] = ++$position;
+			}
+		}
+
+		foreach ($referencesManager->getJatsList() as $jatsReference) {
+			$errors = $jatsReference->getErrors();
+			$warnings = $jatsReference->getWarnings();
+			if ($errors === '' && empty($warnings)) {
+				continue;
+			}
+			$refEl = $jatsReference->getRefElement();
+			$mixedCitation = $refEl->getElementsByTagName('mixed-citation')->item(0);
+			$id = $refEl->getAttribute('id');
+			$this->referenceNotices[] = array(
+				'id' => $id,
+				'position' => $positions[$id] ?? null,
+				'text' => $mixedCitation ? trim($mixedCitation->textContent) : '',
+				'errors' => $errors,
+				'warnings' => $warnings,
+			);
+		}
+	}
+
+	/**
+	 * The heading of the references in the DOCX ("Referencias", "References"...) is left as an
+	 * empty section of the body, because its paragraphs go to the ref-list. Use it as the title
+	 * of the ref-list instead, so the heading is not repeated.
+	 */
+	private function moveReferencesHeading(): void {
+		$xpath = new \DOMXPath($this);
+		$refList = $xpath->query('/article/back/ref-list[ref]')->item(0);
+		if (!$refList) {
+			return;
+		}
+
+		foreach ($xpath->query('/article/body//sec[title][count(*) = 1][not(normalize-space(text()))]') as $sec) {
+			$title = $xpath->query('title', $sec)->item(0);
+			if (!in_array(self::normalizeHeading($title->textContent), self::REFERENCES_HEADINGS, true)) {
+				continue;
+			}
+
+			if (!$xpath->query('title', $refList)->length) {
+				$refList->insertBefore($title, $refList->firstChild);
+			}
+			$sec->parentNode->removeChild($sec);
+			return;
+		}
+	}
+
+	/**
+	 * Heading text in lower case, without leading numbering ("6.", "VI -") nor final punctuation.
+	 */
+	private static function normalizeHeading(string $text): string {
+		$text = mb_strtolower(trim(preg_replace('/\s+/u', ' ', $text)));
+		$text = preg_replace('/^(\d+(\.\d+)*[.)\-–:]?|[ivxlcdm]+[.)\-–:])\s*/u', '', $text);
+		return trim($text, " \t.:;");
+	}
+
+	/**
+	 * Insert a <ref> keeping the ref-list in the order of the reference ids in the document.
+	 */
+	private function insertRefInOrder(\DOMElement $refList, \DOMElement $refEl, int $id): void {
+		$prefixLength = strlen(Reference::JATS_REF_ID_PREFIX);
+		foreach ($refList->childNodes as $child) {
+			if ($child instanceof \DOMElement && $child->nodeName === 'ref') {
+				$childId = substr($child->getAttribute('id'), $prefixLength);
+				if (ctype_digit($childId) && (int) $childId > $id) {
+					$refList->insertBefore($refEl, $child);
+					return;
+				}
+			}
+		}
+		$refList->appendChild($refEl);
 	}
 
 	private function extractReferences() : void {

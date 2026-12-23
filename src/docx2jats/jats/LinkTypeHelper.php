@@ -15,11 +15,12 @@ class LinkTypeHelper {
 	 * Infers the ext-link-type based on the URL.
 	 * Returns null if no specific type is detected and it's not a standard URI/FTP.
 	 *
-	 * @param string $url
+	 * @param string|null $url
 	 * @return string|null
 	 */
-	public static function inferType(string $url): ?string {
-		$url = trim($url);
+	public static function inferType(?string $url): ?string {
+		// A link to another part of the document has no address
+		$url = trim($url ?? '');
 		
 		if (empty($url)) {
 			return null;

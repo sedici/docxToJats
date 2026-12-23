@@ -30,7 +30,8 @@ class Table extends InfoBlock {
 
 		$contentNodes = $this->getXpath()->query($xpathExpression, $this->getDomElement());
 		if ($contentNodes->count() > 0) {
-			$isFirstRow = true;
+			// A table with a single row has no header: <tbody> cannot be empty
+			$isFirstRow = $contentNodes->count() > 1;
 			foreach ($contentNodes as $contentNode) {
 				$row = new Row($contentNode, $this->getOwnerDocument(), $this);
 				// Mark first row as header for JATS <thead> generation

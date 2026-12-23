@@ -22,15 +22,17 @@ class Reference extends \DOMElement {
 		'chapter' => 'chapter',
 		'paper-conference' => 'confproc',
 		'dataset' => 'data',
-		'article-magazine' => 'periodical',
-		'article-newspaper' => 'periodical',
-		'manuscript' => 'preprint',
+		'article-magazine' => 'magazine',
+		'article-newspaper' => 'newspaper',
+		'manuscript' => 'article',
+		'article' => 'article',
 		'report' => 'report',
 		'patent' => 'patent',
-		'webpage' => 'website',
-		'post-weblog' => 'website',
-		'post' => 'website',
+		'webpage' => 'webpage',
+		'post-weblog' => 'webpage',
+		'post' => 'webpage',
 		'thesis' => 'thesis',
+		'software' => 'software',
 	];
 
 	public function __construct() {
@@ -62,10 +64,15 @@ class Reference extends \DOMElement {
 		$cslPubType = $this->getStdClassPropertyValue($data, 'type');
 		if (array_key_exists($cslPubType, self::$refTypeCSLMap)) {
 			$jatsPubType = self::$refTypeCSLMap[$cslPubType];
+			// A preprint for Zotero, but any kind of article for Mendeley
+			if ($cslPubType === 'article' && $this->getStdClassPropertyValue($data, 'container-title')) $jatsPubType = 'journal';
 		} else {
 			$jatsPubType = current(self::$refTypeCSLMap);
 		}
 		$elementCitationEl = $this->createAndAppendElement($this, 'element-citation', null, ['publication-type' => $jatsPubType]);
+
+		// The title of these works is the source, there is no other one
+		$titleIsSource = in_array($jatsPubType, ['book', 'report', 'software'], true);
 
 		// Authors and editors
 		$authors = $this->getStdClassPropertyValue($data, 'author');
@@ -88,7 +95,9 @@ class Reference extends \DOMElement {
 		if ($title) {
 			if ($jatsPubType === 'chapter')  {
 				$this->createAndAppendElement($elementCitationEl, 'chapter-title', $title);
-			} elseif ($jatsPubType === 'book') {
+			} elseif ($jatsPubType === 'data') {
+				$this->createAndAppendElement($elementCitationEl, 'data-title', $title);
+			} elseif ($titleIsSource) {
 				$this->createAndAppendElement($elementCitationEl, 'source', $title);
 			} else {
 				$this->createAndAppendElement($elementCitationEl, 'article-title', $title);
@@ -97,7 +106,7 @@ class Reference extends \DOMElement {
 
 		// Source
 		$containerTitle = $this->getStdClassPropertyValue($data, 'container-title');
-		if ($containerTitle && $jatsPubType !== 'book') {
+		if ($containerTitle && !$titleIsSource) {
 			$sourceEl = $this->createAndAppendElement($elementCitationEl, 'source', $containerTitle);
 		}
 
@@ -121,13 +130,13 @@ class Reference extends \DOMElement {
 			$issueEl = $this->createAndAppendElement($elementCitationEl, 'issue', $issue);
 		}
 
-		$event = $this->getStdClassPropertyValue($data, 'event');
+		$event = $this->getStdClassPropertyValue($data, 'event') ?? $this->getStdClassPropertyValue($data, 'event-title');
 		if ($event) {
 			$confTitleEl = $this->createAndAppendElement($elementCitationEl, 'conf-name', $event);
 		}
 
 		$event = $this->getStdClassPropertyValue($data, 'event-place');
-		if ($event && $jatsPubType === 'conference') { // Zotero adds event-place to books and chapters
+		if ($event && $jatsPubType === 'confproc') { // Zotero adds event-place to books and chapters
 			$confLocEl = $this->createAndAppendElement($elementCitationEl, 'conf-loc', $event);
 		}
 
@@ -150,17 +159,38 @@ class Reference extends \DOMElement {
 
 		$pmid = $this->getStdClassPropertyValue($data, 'PMID');
 		if ($pmid) {
-			$pmidEl = $this->createAndAppendElement($elementCitationEl, 'pub-id', $doi, ['pub-id-type' => 'pmid']);
+			$pmidEl = $this->createAndAppendElement($elementCitationEl, 'pub-id', $pmid, ['pub-id-type' => 'pmid']);
 		}
 
 		$url = $this->getStdClassPropertyValue($data, 'URL');
 		if ($url) {
-			$attrs = [];
-			$extLinkType = LinkTypeHelper::inferType($url);
-			if ($extLinkType) {
-				$attrs['ext-link-type'] = $extLinkType;
-			}
-			$urlEl = $this->createAndAppendElement($elementCitationEl, 'ext-link', $url, $attrs);
+			$urlEl = $this->createAndAppendElement($elementCitationEl, 'uri', $url);
+		}
+
+		$isbn = $this->getStdClassPropertyValue($data, 'ISBN');
+		if ($isbn) {
+			$this->createAndAppendElement($elementCitationEl, 'pub-id', $isbn, ['pub-id-type' => 'isbn']);
+		}
+
+		$edition = $this->getStdClassPropertyValue($data, 'edition');
+		if ($edition) {
+			$this->createAndAppendElement($elementCitationEl, 'edition', $edition);
+		}
+
+		$number = $this->getStdClassPropertyValue($data, 'number');
+		if ($number && $jatsPubType === 'patent') {
+			$this->createAndAppendElement($elementCitationEl, 'patent', $number);
+		}
+
+		$genre = $this->getStdClassPropertyValue($data, 'genre');
+		if ($genre && $jatsPubType === 'thesis') {
+			$this->createAndAppendElement($elementCitationEl, 'degree', $genre);
+		}
+
+		$accessed = $data->accessed->{'date-parts'}[0] ?? null;
+		if ($accessed && $url) {
+			$accessed = implode('-', array_map(fn ($part) => sprintf('%02d', $part), $accessed));
+			$this->createAndAppendElement($elementCitationEl, 'date-in-citation', $accessed, ['iso-8601-date' => $accessed]);
 		}
 
 		$issn = $this->getStdClassPropertyValue($data, 'ISSN');
@@ -244,8 +274,16 @@ class Reference extends \DOMElement {
 	private function extractCSLNames(\DOMElement $elementCitationEl, $stdProperty, string $personGroupType) {
 		$personGroupEl = $this->createAndAppendElement($elementCitationEl, 'person-group', null, ['person-group-type' => $personGroupType]);
 		foreach ($stdProperty as $author) {
-			$nameEl = $this->createAndAppendElement($personGroupEl, 'name');
 			$family = $this->getStdClassPropertyValue($author, 'family');
+			$literal = $this->getStdClassPropertyValue($author, 'literal');
+			if (!$family && $literal) { // institution
+				$collabEl = $this->createAndAppendElement($personGroupEl, 'collab');
+				$this->createAndAppendElement($collabEl, 'named-content', $literal, ['content-type' => 'name']);
+				continue;
+			}
+			$nameEl = $this->createAndAppendElement($personGroupEl, 'name');
+			$particle = trim((string) $this->getStdClassPropertyValue($author, 'non-dropping-particle'));
+			if ($family && $particle !== '') $family = "$particle $family";
 			if ($family) {
 				$surnameEl = $this->createAndAppendElement($nameEl, 'surname', $family);
 			}

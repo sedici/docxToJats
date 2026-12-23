@@ -47,6 +47,22 @@ class Image extends InfoBlock {
 		return $this->link;
 	}
 
+	/**
+	 * Alternative text written by the author. The one that Word generates by itself is not used: nobody has checked it;
+	 * neither is the path of the file, that old versions of Word write.
+	 */
+	public function getAltText(): string {
+		$text = '';
+		// LibreOffice wraps the image in a frame with its own properties: the last ones are those of the image
+		foreach ($this->getXpath()->query('.//*[local-name()="docPr" or local-name()="cNvPr"]/@descr', $this->getDomElement()) as $description) {
+			$candidate = trim(preg_replace('/\s+/u', ' ', $description->nodeValue));
+			if ($candidate === '' || preg_match('/(generad[oa] automáticamente|automatically generated|gerad[ao] automaticamente)/iu', $candidate)) continue;
+			if (preg_match('/^\S*\.(png|jpe?g|gif|tiff?|bmp|emf|wmf|svg|webp)$/i', $candidate) || preg_match('#^([a-z]:\\\\|https?://)#i', $candidate)) continue;
+			$text = $candidate;
+		}
+		return $text;
+	}
+
 	public function getFileName(): ?string {
 		$name = basename($this->link);
 		return $name;

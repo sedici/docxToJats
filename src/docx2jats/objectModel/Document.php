@@ -10,11 +10,15 @@
  */
 
 use docx2jats\jats\Figure;
+use docx2jats\OmmlToTex;
 use docx2jats\objectModel\DataObject;
 use docx2jats\objectModel\body\Par;
 use docx2jats\objectModel\body\Table;
 use docx2jats\objectModel\body\Image;
 use docx2jats\objectModel\body\Reference;
+use docx2jats\objectModel\body\Formula;
+use docx2jats\objectModel\body\Note;
+use docx2jats\objectModel\body\Quote;
 
 class Document {
 	const SECT_NESTED_LEVEL_LIMIT = 5; // limit the number of possible levels for sections
@@ -54,6 +58,14 @@ class Document {
 	// Set unique IDs for tables and figure in order of appearance
 	private $currentFigureId = 1;
 	private $currentTableId = 1;
+	private $currentFormulaId = 1;
+	private $currentEpigraphId = 1;
+
+	/** @var int fields open inside the bibliography of a reference manager, itself included */
+	private $bibliographyDepth = 0;
+
+	/** @var Note[] footnotes and endnotes, in the order of their marks in the text */
+	private $notes = array();
 
 	/**
 	 * @var $parsHaveBookmarks array
@@ -63,6 +75,7 @@ class Document {
 	private $elsHavefldCharRefs = array();
 	private $elsAreTables = array();
 	private $elsAreFigures = array();
+	private $elsAreFormulas = array();
 
 	/**
 	 * @var array bookmark id => name
@@ -91,6 +104,7 @@ class Document {
 		}
 
 		self::$xpath = new \DOMXPath($params["ooxmlDocument"]);
+		self::$xpath->registerNamespace("m", OmmlToTex::M_NS);
 		$this->findBookmarks();
 
 		$childNodes = self::$xpath->query("//w:body/child::node()");
@@ -101,6 +115,10 @@ class Document {
 			// Assign block elements, i.e., Figures, Tables, Paragraphs, depending on the context
 			switch ($childNode->nodeName) {
 				case "w:p":
+					if ($this->isInBibliographyField($childNode)) {
+						$this->addBibliographyEntry($childNode);
+						break;
+					}
 					/**
 					 * TODO add support for other drawings type, e.g., c:chart
 					 * Figures are contained inside paragraphs, particularly - in text runs;
@@ -139,6 +157,15 @@ class Document {
 							}
 						}
 
+						// The paragraph where an image is anchored may have text too
+						if (isset($figure) && $this->isCaption($childNode)) {
+							$figure->setCaption($childNode);
+						} else {
+							$par = new Par($childNode, $this);
+							if (trim($par->toString()) !== '') $this->addParagraph($par, $content);
+						}
+						unset($figure);
+
 					} elseif ($this->isCaption($childNode)) {
 						// Check if previous node is drawing or table
 						if (!empty($content)) { // may be empty if caption is the first element
@@ -149,6 +176,23 @@ class Document {
 							$prevObject->setCaption($childNode);
 						} else {
 							$unUsedCaption = $childNode;
+							// The caption goes before its table: so do the numbers of its notes
+							foreach (self::$xpath->query('w:r/w:footnoteReference|w:r/w:endnoteReference', $childNode) as $reference) $this->getNote($reference);
+						}
+					} elseif ($quoteType = $this->getQuoteType($childNode)) {
+						$isEpigraph = $quoteType === 'epigraph';
+						$quote = $content ? end($content) : null;
+						if (!$quote instanceof Quote || $quote->isEpigraph() !== $isEpigraph || $quote->isComplete()) $quote = null;
+						foreach ($this->splitLines($childNode) as $line) {
+							$par = new Par($line, $this);
+							if ($par->isEmpty()) continue;
+							if (!$quote) {
+								$quote = new Quote($childNode, $this, $isEpigraph);
+								if ($isEpigraph) $quote->setId($this->currentEpigraphId++);
+								$content[] = $quote;
+							}
+							$quote->add($par);
+							if ($par->fldCharRefPos) $this->elsHavefldCharRefs[] = $par;
 						}
 					} else {
 						$par = new Par($childNode, $this);
@@ -158,15 +202,16 @@ class Document {
 								$this->addReference($reference);
 							}
 						} else {
-							$content[] = $par;
-						}
-
-						if ($par->hasBookmarks) {
-							$this->elsHavefldCharRefs[] = count($content)-1;
+							$this->addParagraph($par, $content);
 						}
 					}
 					break;
 				case "w:tbl":
+					// An equation and its number are often aligned with a table of one row
+					if ($formula = $this->getNumberedFormula($childNode)) {
+						$this->addFormula($formula, $content);
+						break;
+					}
 					$table = new Table($childNode, $this);
 					$content[] = $table;
 					$this->elsAreTables[] = count($content)-1;
@@ -182,6 +227,7 @@ class Document {
 			}
 		}
 
+		$this->removeCitedEntries();
 		$this->content = $this->addSectionMarks($content);
 		self::$minimalHeadingLevel = $this->minimalHeadingLevel();
 		$this->setInternalRefs();
@@ -301,6 +347,125 @@ class Document {
 	}
 
 
+	private function addParagraph(Par $par, array &$content): void {
+		foreach ($par->splitFormulas() as $block) {
+			if ($block instanceof Formula) {
+				$this->addFormula($block, $content);
+				continue;
+			}
+			$content[] = $block;
+			if ($block->hasBookmarks || $block->fldCharRefPos) {
+				$this->elsHavefldCharRefs[] = $block;
+			}
+		}
+	}
+
+	/**
+	 * @return string|null 'epigraph' or 'quote' if the paragraph has a style of quotation, see Quote
+	 */
+	private function getQuoteType(\DOMElement $par): ?string {
+		$style = self::$xpath->query('w:pPr/w:pStyle/@w:val', $par)[0];
+		if (!$style) return null;
+		if (self::getBuiltinStyle(self::DOCX_STYLES_PARAGRAPH, $style->nodeValue, Quote::EPIGRAPH_STYLES)) return 'epigraph';
+		if (self::getBuiltinStyle(self::DOCX_STYLES_PARAGRAPH, $style->nodeValue, Quote::QUOTE_STYLES)) return 'quote';
+		return null;
+	}
+
+	/**
+	 * Split a paragraph at its line breaks (Shift+Enter), used in quotations for the verses and the author
+	 *
+	 * @return \DOMElement[]
+	 */
+	private function splitLines(\DOMElement $par): array {
+		$isBreak = fn ($node) => $node->nodeName === 'w:br' && !in_array($node->getAttribute('w:type'), ['page', 'column'], true);
+		if (!array_filter(iterator_to_array(self::$xpath->query('w:r/w:br', $par)), $isBreak)) return [$par];
+
+		$lines = [];
+		$newLine = function () use (&$lines, $par) {
+			$line = $par->cloneNode(false);
+			if ($properties = self::$xpath->query('w:pPr', $par)[0]) $line->appendChild($properties->cloneNode(true));
+			$par->parentNode->insertBefore($line, $par);
+			$lines[] = $line;
+			return $line;
+		};
+		$line = $newLine();
+		foreach (iterator_to_array($par->childNodes) as $child) {
+			if ($child->nodeName === 'w:pPr') continue;
+			if ($child->nodeName !== 'w:r') {
+				$line->appendChild($child->cloneNode(true));
+				continue;
+			}
+			$newRun = function () use ($child, &$line) {
+				$run = $child->cloneNode(false);
+				if ($properties = self::$xpath->query('w:rPr', $child)[0]) $run->appendChild($properties->cloneNode(true));
+				return $line->appendChild($run);
+			};
+			$run = $newRun();
+			foreach (iterator_to_array($child->childNodes) as $item) {
+				if ($item->nodeName === 'w:rPr') continue;
+				if ($item instanceof \DOMElement && $isBreak($item)) {
+					$line = $newLine();
+					$run = $newRun();
+				} else {
+					$run->appendChild($item->cloneNode(true));
+				}
+			}
+		}
+		return $lines;
+	}
+
+	/**
+	 * @param \DOMElement $reference w:footnoteReference or w:endnoteReference
+	 */
+	public function getNote(\DOMElement $reference): ?Note {
+		$name = $reference->localName === 'endnoteReference' ? 'endnote' : 'footnote';
+		$id = $reference->getAttribute('w:id');
+		if (!isset($this->notes["$name $id"])) {
+			$node = self::$xpath->query("/w:document/w:{$name}s/w:{$name}[@w:id='$id']")[0];
+			if (!$node) return null;
+			$note = new Note($node, $this, count($this->notes) + 1);
+			$this->notes["$name $id"] = $note;
+			$note->parse();
+			foreach ($note->getContent() as $par) {
+				if ($par->fldCharRefPos) $this->elsHavefldCharRefs[] = $par;
+			}
+		}
+		return $this->notes["$name $id"];
+	}
+
+	/** @return Note[] */
+	public function getNotes(): array {
+		return array_values($this->notes);
+	}
+
+	private function addFormula(Formula $formula, array &$content): void {
+		$formula->setId($this->currentFormulaId++);
+		$content[] = $formula;
+		$this->elsAreFormulas[] = count($content)-1;
+	}
+
+	/**
+	 * The equation of a table of one row that only has one equation and, optionally, its number
+	 */
+	private function getNumberedFormula(\DOMElement $table): ?Formula {
+		if (self::$xpath->query('w:tr', $table)->length !== 1) return null;
+		$math = self::$xpath->query('.//m:oMath', $table);
+		if ($math->length !== 1 || self::$xpath->query('.//w:drawing|.//w:object|.//w:pict', $table)->length) return null;
+
+		$rest = '';
+		foreach (self::$xpath->query('.//w:t[not(ancestor::m:oMath)]', $table) as $text) $rest .= $text->nodeValue;
+		$label = Formula::parseLabel($rest);
+		if (trim($rest) !== '' && $label === null) return null;
+
+		$formula = new Formula($math[0], $this);
+		if ($formula->getContent() === '') return null;
+		if ($label !== null) $formula->setLabel($label);
+		$names = [];
+		foreach (self::$xpath->query('.//w:bookmarkStart/@w:name', $table) as $name) $names[] = $name->nodeValue;
+		$formula->setBookmarkIds($names);
+		return $formula;
+	}
+
 	private function isDrawing($childNode): bool {
 		$element = Document::$xpath->query("w:r//w:drawing", $childNode)[0];
 		if ($element) return true;
@@ -351,6 +516,62 @@ class Document {
 		return $type[0]->nodeValue;
 	}
 
+	/**
+	 * Whether the paragraph is part of the bibliography inserted by Zotero, Mendeley or Word: a field that
+	 * starts in its first paragraph and ends in the last one
+	 */
+	private function isInBibliographyField(\DOMElement $paragraph): bool {
+		$isInside = $this->bibliographyDepth > 0;
+		$instruction = '';
+		foreach (self::$xpath->query('.//w:fldChar|.//w:instrText', $paragraph) as $node) {
+			$type = $node->getAttribute('w:fldCharType');
+			if ($node->localName === 'instrText') {
+				$instruction .= $node->nodeValue;
+				if ($this->bibliographyDepth === 0 && preg_match('/CSL_BIBLIOGRAPHY|^\s*BIBLIOGRAPHY\b/', $instruction)) {
+					// Without its end, the rest of the document would be taken as references
+					$starts = self::$xpath->evaluate('count(following::w:fldChar[@w:fldCharType="begin"])', $node);
+					$ends = self::$xpath->evaluate('count(following::w:fldChar[@w:fldCharType="end"])', $node);
+					if ($ends <= $starts) continue;
+					$this->bibliographyDepth = 1;
+					$isInside = true;
+				}
+			} elseif ($type === 'begin') {
+				$instruction = '';
+				if ($this->bibliographyDepth > 0) $this->bibliographyDepth++;
+			} elseif ($type === 'end' && $this->bibliographyDepth > 0) {
+				$this->bibliographyDepth--;
+			}
+		}
+		return $isInside;
+	}
+
+	private function addBibliographyEntry(\DOMElement $paragraph): void {
+		$text = '';
+		foreach (self::$xpath->query('.//w:t|.//w:r/w:tab|.//w:br|.//w:noBreakHyphen', $paragraph) as $node) {
+			$text .= ['t' => $node->nodeValue, 'noBreakHyphen' => '-'][$node->localName] ?? "\t";
+		}
+		$text = preg_replace('/^\s*[\[(]?\d+[\])]?\.?\t/u', '', $text); // number of the entry
+		$text = trim(preg_replace('/\s+/u', ' ', $text));
+		if ($text !== '') $this->addReference(new Reference($text));
+	}
+
+	/**
+	 * The works cited with Zotero, Mendeley or Word already have a reference, with the data of the citation:
+	 * the entries of the bibliography that repeat them are removed. The others, not cited, are kept.
+	 */
+	private function removeCitedEntries(): void {
+		$cited = array_filter($this->references, fn ($reference) => $reference->getCSL());
+		foreach ($this->references as $id => $entry) {
+			if ($entry->getCSL()) continue;
+			foreach ($cited as $reference) {
+				if ($reference->isDescribedBy($entry->getRawReference())) {
+					unset($this->references[$id]);
+					break;
+				}
+			}
+		}
+	}
+
 	public function addReference(Reference $reference) {
 		$this->refCount++;
 		$reference->setId($this->refCount);
@@ -377,10 +598,10 @@ class Document {
 		// Find and map tables' and figures' bookmarks
 		$refTableMap = $this->getBookmarkCaptionMapping($this->elsAreTables);
 		$refFigureMap = $this->getBookmarkCaptionMapping($this->elsAreFigures);
+		$refFormulaMap = $this->getBookmarkCaptionMapping($this->elsAreFormulas);
 
 		// Find bookmark refs
-		foreach ($this->elsHavefldCharRefs as $parKeyWithBookmark) {
-			$par = $this->getContent()[$parKeyWithBookmark]; /* @var $par Par */
+		foreach ($this->elsHavefldCharRefs as $par) { /* @var $par Par */
 			foreach ($par->fldCharRefPos as $fieldKeyWithBookmark) {
 				$field = $par->getContent()[$fieldKeyWithBookmark]; /* @var $field \docx2jats\objectModel\body\Field */
 
@@ -395,6 +616,13 @@ class Document {
 				foreach ($refFigureMap as $figureId => $figureRefs) {
 					if (in_array($field->getFldCharRefId(), $figureRefs)) {
 						$field->figureIdRef = $figureId;
+					}
+				}
+
+				// Set links to equations
+				foreach ($refFormulaMap as $formulaId => $formulaRefs) {
+					if (in_array($field->getFldCharRefId(), $formulaRefs)) {
+						$field->formulaIdRef = $formulaId;
 					}
 				}
 			}

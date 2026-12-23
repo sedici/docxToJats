@@ -41,19 +41,15 @@ class Figure extends Element {
 			$title = $this->ownerDocument->createElement('title', $dataObject->getTitle());
 			// append citation if exists
 			if ($dataObject->hasReferences()) {
-				$refIds = $dataObject->getRefIds();
-				$lastKey = array_key_last($refIds->getRefIds());
-				foreach ($refIds as $key => $id) {
-					$refEl = $this->ownerDocument->createElement('xref', $id);
-					$refEl->setAttribute('ref-type', 'bibr');
-					$refEl->setAttribute('rid', Reference::JATS_REF_ID_PREFIX . $id);
-					if ($key !== $lastKey) {
-						$empty = $this->ownerDocument->createTextNode(' ');
-						$title->appendChild($empty);
-					}
-					$title->appendChild($refEl);
-				}
+				$refIds = array_values($dataObject->getRefIds());
+				// One xref per citation, pointing to all its references
+				$title->appendChild($this->ownerDocument->createTextNode(' '));
+				$refEl = $this->ownerDocument->createElement('xref', implode(', ', $refIds));
+				$refEl->setAttribute('ref-type', 'bibr');
+				$refEl->setAttribute('rid', implode(' ', array_map(fn($id) => Reference::JATS_REF_ID_PREFIX . $id, $refIds)));
+				$title->appendChild($refEl);
 			}
+			foreach ($dataObject->getNotes() as $note) Note::appendReference($title, $note);
 			$captionNode->appendChild($title);
 		}
 
@@ -75,5 +71,11 @@ class Figure extends Element {
 		}
 
 		$figureNode->setAttribute("xlink:href", $pathInfo['basename']);
+
+		if (($altText = $dataObject->getAltText()) !== '') {
+			$altNode = $this->ownerDocument->createElement('alt-text');
+			$altNode->appendChild($this->ownerDocument->createTextNode($altText));
+			$figureNode->appendChild($altNode);
+		}
 	}
 }

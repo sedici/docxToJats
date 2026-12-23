@@ -32,7 +32,7 @@ class Text extends DataObject {
 	public function __construct(\DOMElement $domElement, Document $ownerDocument) {
 		parent::__construct($domElement, $ownerDocument);
 		$this->properties = $this->setProperties('w:rPr/child::node()');
-		$this->text = $this->setText('w:t');
+		$this->text = $this->setText('w:t|w:tab|w:br|w:cr|w:noBreakHyphen');
 		$this->type = $this->setType();
 		$this->setBookmarks();
 	}
@@ -46,7 +46,17 @@ class Text extends DataObject {
 		$contentNodes = $this->getXpath()->evaluate($xpathExpression, $this->getDomElement());
 		/* @var $contentNode \DOMElement */
 		foreach ($contentNodes as $contentNode) {
-			$stringText = $stringText . $contentNode->nodeValue;
+			switch ($contentNode->nodeName) {
+				case 'w:t':
+					$stringText .= $contentNode->nodeValue;
+					break;
+				case 'w:noBreakHyphen':
+					$stringText .= '-';
+					break;
+				default:
+					// Line breaks and tabs separate words
+					if (!preg_match('/\s$/u', $stringText)) $stringText .= ' ';
+			}
 		}
 
 		return $stringText;
@@ -75,7 +85,7 @@ class Text extends DataObject {
 	private function togglePropertyEnabled(\DOMElement $property): bool {
 		if ($property->hasAttribute('w:val')) {
 			$attrValue = $property->getAttribute('w:val');
-			return ($attrValue == '1' || $attrValue == 'true');
+			return in_array($attrValue, ['1', 'true', 'on'], true);
 		} else {
 			return true; // No value means it's enabled
 		}
@@ -111,6 +121,7 @@ class Text extends DataObject {
 					}
 					break;
 				case "w:strike":
+				case "w:dstrike":
 					if ($this->togglePropertyEnabled($property)) {
 						$type[] = $this::DOCX_TEXT_STRIKETHROUGH;
 					}
