@@ -517,7 +517,7 @@ class Document {
 	}
 
 	/**
-	 * Whether the paragraph is part of the bibliography inserted by Zotero or Mendeley: a field that
+	 * Whether the paragraph is part of the bibliography inserted by Zotero, Mendeley or Word: a field that
 	 * starts in its first paragraph and ends in the last one
 	 */
 	private function isInBibliographyField(\DOMElement $paragraph): bool {
@@ -527,7 +527,7 @@ class Document {
 			$type = $node->getAttribute('w:fldCharType');
 			if ($node->localName === 'instrText') {
 				$instruction .= $node->nodeValue;
-				if ($this->bibliographyDepth === 0 && str_contains($instruction, 'CSL_BIBLIOGRAPHY')) {
+				if ($this->bibliographyDepth === 0 && preg_match('/CSL_BIBLIOGRAPHY|^\s*BIBLIOGRAPHY\b/', $instruction)) {
 					// Without its end, the rest of the document would be taken as references
 					$starts = self::$xpath->evaluate('count(following::w:fldChar[@w:fldCharType="begin"])', $node);
 					$ends = self::$xpath->evaluate('count(following::w:fldChar[@w:fldCharType="end"])', $node);
@@ -556,7 +556,7 @@ class Document {
 	}
 
 	/**
-	 * The works cited with Zotero or Mendeley already have a reference, with the data of the citation:
+	 * The works cited with Zotero, Mendeley or Word already have a reference, with the data of the citation:
 	 * the entries of the bibliography that repeat them are removed. The others, not cited, are kept.
 	 */
 	private function removeCitedEntries(): void {

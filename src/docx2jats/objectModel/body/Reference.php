@@ -108,7 +108,7 @@ class Reference {
 
 		foreach ($document->getReferences() as $reference) {
 			if (!$reference->getCSL()) continue; // plain text
-			if ($refToCompare->isZoteroCSL && self::isSameZoteroItem($refToCompare, $reference)) {
+			if (self::isSameItem($refToCompare, $reference)) {
 				return $reference;
 				// Compare raw references for Mendeley
 			} elseif (Reference::isCslMendeleySimilar($refToCompare, $reference)) {
@@ -121,13 +121,14 @@ class Reference {
 
 	/**
 	 * The id of an item is a number of the Zotero library of each author: in a document with several
-	 * authors, two items may have the same one. The URIs identify the item, if it has them.
+	 * authors, two items may have the same one. The URIs identify the item, if it has them. The ids of
+	 * Mendeley Desktop (ITEM-1, ITEM-2...) are only unique inside each citation.
 	 */
-	private static function isSameZoteroItem(Reference $a, Reference $b): bool {
+	private static function isSameItem(Reference $a, Reference $b): bool {
 		$uris = (array) ($a->getCSL()->uris ?? $a->getCSL()->uri ?? []);
 		$otherUris = (array) ($b->getCSL()->uris ?? $b->getCSL()->uri ?? []);
 		if ($uris && $otherUris) return (bool) array_intersect($uris, $otherUris);
-		return $a->getCslId() === $b->getCslId();
+		return $a->isZoteroCSL && $a->getCslId() === $b->getCslId();
 	}
 
 	/**

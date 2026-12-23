@@ -6,7 +6,7 @@
  * Distributed under the GNU GPL v3.
  *
  * @brief prepares the main part of a DOCX before it is read: accepts the tracked changes and opens the
- * containers (content controls, smart tags) that would hide the text inside them
+ * containers (content controls, smart tags) that would hide the text inside them; see CitationNormalizer for the citations
  */
 
 class DOCXNormalizer {
@@ -23,10 +23,17 @@ class DOCXNormalizer {
 		$this->xpath->registerNamespace('w', self::W_NS);
 	}
 
-	public static function normalize(\DOMDocument $document): void {
+	/**
+	 * @param array $properties custom properties of the document, name => value
+	 */
+	public static function normalize(\DOMDocument $document, WordSources $sources, array $properties = []): void {
 		$normalizer = new self($document);
+		$citations = new CitationNormalizer($document);
+		$citations->convertMendeleyCite();
 		$normalizer->openContainers();
 		$normalizer->acceptChanges();
+		$citations->convertWord($sources);
+		$citations->convertBookmarkedBibliography($properties);
 	}
 
 	/**

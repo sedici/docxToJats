@@ -17,7 +17,8 @@ class DocxBuilder {
 		'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" ' .
 		'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"';
 
-	/** @var array other parts: 'footnotes' | 'endnotes' | 'styles' => inner XML, 'rels', 'footnotes.rels', 'endnotes.rels' => relationships */
+	/** @var array other parts: 'footnotes' | 'endnotes' | 'styles' => inner XML, 'rels', 'footnotes.rels', 'endnotes.rels' => relationships,
+	 * 'sources' => inner XML of the sources of Word, 'properties' => custom properties, name => value */
 	private $parts;
 	private $body;
 
@@ -48,6 +49,16 @@ class DocxBuilder {
 			if (!isset($this->parts[$part])) continue;
 			$overrides .= "<Override PartName=\"/word/$part.xml\" ContentType=\"{$type}$part+xml\"/>";
 			$zip->addFromString("word/$part.xml", "<w:$part " . self::NS . ">{$this->parts[$part]}</w:$part>");
+		}
+		if (isset($this->parts['sources'])) {
+			$zip->addFromString('customXml/item1.xml', '<b:Sources xmlns:b="http://schemas.openxmlformats.org/officeDocument/2006/bibliography">' . $this->parts['sources'] . '</b:Sources>');
+		}
+		if (isset($this->parts['properties'])) {
+			$overrides .= '<Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/>';
+			$properties = '';
+			foreach ($this->parts['properties'] as $name => $value) $properties .= "<property name=\"$name\"><vt:lpwstr>" . htmlspecialchars($value) . '</vt:lpwstr></property>';
+			$zip->addFromString('docProps/custom.xml', '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" ' .
+				'xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">' . $properties . '</Properties>');
 		}
 		$zip->addFromString('[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' .
 			'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' .

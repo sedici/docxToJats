@@ -40,6 +40,12 @@ class DOCXArchive extends \ZipArchive {
 	/* @var $mediaFiles array of strings, paths to media files inside the archive */
 	private $mediaFiles = array();
 
+	/* @var $wordSources WordSources sources of the citations made with Word */
+	private $wordSources;
+
+	/* @var $bookmarkProperties array name of a bookmark => data of the citation or bibliography that it marks */
+	private $bookmarkProperties = [];
+
 	public function __construct(string $filepath) {
 		$this->filePath = $filepath;
 
@@ -47,10 +53,16 @@ class DOCXArchive extends \ZipArchive {
 			$this->contentType = $this->transformToXml(self::CONTENT_TYPES_PATH);
 			self::$contentTypeXpath = new \DOMXPath($this->contentType);
 
+			// Custom Document properties, this is used by Zotero and Mendeley plugins export from LibreOffice Writer
+			$docPropsCustom = $this->getRealFileDocumentPath('docProps/custom.xml', self::CONTENT_TYPE_CUSTOM_PROP);
+			$docPropsCustom = $this->transformToXml($docPropsCustom);
+			$this->bookmarkProperties = $this->readBookmarkProperties($docPropsCustom);
+			$this->wordSources = $this->readWordSources();
+
 			// Set the Main Document Part
 			$ooxmlDocumentPath = $this->getRealFileDocumentPath('word/document.xml', self::CONTENT_TYPE_DOCUMENT_MAIN);
 			$this->ooxmlDocument = $this->transformToXml($ooxmlDocumentPath);
-			if ($this->ooxmlDocument) DOCXNormalizer::normalize($this->ooxmlDocument);
+			if ($this->ooxmlDocument) DOCXNormalizer::normalize($this->ooxmlDocument, $this->wordSources, $this->bookmarkProperties);
 
 			// Relationships of the Main Document Part
 			$partRelationshipsPath = $this->getRealFileDocumentPath('word/_rels/document.xml.rels', self::CONTENT_TYPE_RELATIONSHIPS, $ooxmlDocumentPath);
@@ -71,9 +83,6 @@ class DOCXArchive extends \ZipArchive {
 			$numberingPath = $this->getRealFileDocumentPath('word/numbering.xml', self::CONTENT_TYPE_NUMBERING);
 			$numbering = $this->transformToXml($numberingPath);
 
-			// Custom Document properties, this is used by Mendeley plugin export from LibreOffice Writer
-			$docPropsCustom = $this->getRealFileDocumentPath('docProps/custom.xml', self::CONTENT_TYPE_CUSTOM_PROP);
-			$docPropsCustom = $this->transformToXml($docPropsCustom);
 			$this->close();
 
 			// construct as an array
@@ -104,7 +113,7 @@ class DOCXArchive extends \ZipArchive {
 		}
 		$notes = $path ? $this->transformToXml($path) : null;
 		if (!$notes || !$notes->documentElement) return;
-		DOCXNormalizer::normalize($notes);
+		DOCXNormalizer::normalize($notes, $this->wordSources, $this->bookmarkProperties);
 
 		$prefix = pathinfo($path)['filename'] . '_';
 		$xpath = new \DOMXPath($notes);
@@ -125,6 +134,29 @@ class DOCXArchive extends \ZipArchive {
 		foreach ($relationships->getElementsByTagName('Relationship') as $relationship) {
 			$partRelationships->documentElement->appendChild($partRelationships->importNode($relationship, true));
 		}
+	}
+
+	private function readWordSources(): WordSources {
+		$sources = new WordSources();
+		for ($i = 0; $i < $this->numFiles; $i++) {
+			if (preg_match('~^customXml/item\d+\.xml$~i', $this->getNameIndex($i))) $sources->add($this->getFromIndex($i));
+		}
+		return $sources;
+	}
+
+	/**
+	 * A property has 255 characters at most: longer data is split into <name>_1, <name>_2...
+	 */
+	private function readBookmarkProperties(?\DOMDocument $customProperties): array {
+		$parts = [];
+		foreach ($customProperties ? $customProperties->getElementsByTagName('property') : [] as $property) {
+			if (preg_match('/^(.+)_(\d+)$/', $property->getAttribute('name'), $match)) $parts[$match[1]][(int) $match[2]] = $property->textContent;
+		}
+		foreach ($parts as &$part) {
+			ksort($part);
+			$part = implode('', $part);
+		}
+		return $parts;
 	}
 
 	public function getDocumentOoxml(): \DOMDocument {
