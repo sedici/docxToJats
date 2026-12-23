@@ -322,7 +322,8 @@ class OmmlToTex {
 			}
 			$tex = self::join($tex, $piece);
 		}
-		return $tex;
+		// Decimal comma: without braces TeX leaves a space after it
+		return preg_replace('/(?<=\d),(?=\d)/', '{,}', $tex);
 	}
 
 	/**

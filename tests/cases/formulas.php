@@ -38,6 +38,7 @@ $cases = [
 	'brace with text' => ['\underbrace{a+b}_{n}', '<m:limLow>' . $e('<m:groupChr>' . $pr('groupChr', ['chr' => '⏟']) . $e($t('a+b')) . '</m:groupChr>') . $e($t('n'), 'lim') . '</m:limLow>'],
 	'styles' => ['\mathbf{A}\mathbb{R}\mathcal{L}\mathrm{kg}\boldsymbol{\alpha}', $t('A', '<m:sty m:val="b"/>') . $t('R', '<m:scr m:val="double-struck"/>') . $t('L', '<m:scr m:val="script"/>') . $t('kg', $plain) . $t('α', '<m:sty m:val="bi"/>')],
 	'normal text and special characters' => ['p=5\%\text{ si está húmedo}', $t('p=5%') . $t(' si está húmedo', '<m:nor/>')],
+	'decimal comma' => ['x=3{,}14', $t('x=3,14')],
 	'mathematical alphabets' => ['x+h', $t('𝑥+ℎ')],
 	'unknown structure keeps its text' => ['ab', '<m:nueva>' . $e($t('a')) . '</m:nueva>' . $t('b')],
 	'tracked changes in an equation' => ['ac', $t('a') . '<w:del w:id="1">' . $t('b') . '</w:del><w:ins w:id="2">' . $t('c') . '</w:ins>'],
