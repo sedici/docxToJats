@@ -48,6 +48,7 @@ class DOCXArchive extends \ZipArchive {
 			// Set the Main Document Part
 			$ooxmlDocumentPath = $this->getRealFileDocumentPath('word/document.xml', self::CONTENT_TYPE_DOCUMENT_MAIN);
 			$this->ooxmlDocument = $this->transformToXml($ooxmlDocumentPath);
+			if ($this->ooxmlDocument) DOCXNormalizer::normalize($this->ooxmlDocument);
 
 			// Relationships of the Main Document Part
 			$partRelationshipsPath = $this->getRealFileDocumentPath('word/_rels/document.xml.rels', self::CONTENT_TYPE_RELATIONSHIPS, $ooxmlDocumentPath);

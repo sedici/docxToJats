@@ -75,7 +75,7 @@ class Text extends DataObject {
 	private function togglePropertyEnabled(\DOMElement $property): bool {
 		if ($property->hasAttribute('w:val')) {
 			$attrValue = $property->getAttribute('w:val');
-			return ($attrValue == '1' || $attrValue == 'true');
+			return in_array($attrValue, ['1', 'true', 'on'], true);
 		} else {
 			return true; // No value means it's enabled
 		}
@@ -111,6 +111,7 @@ class Text extends DataObject {
 					}
 					break;
 				case "w:strike":
+				case "w:dstrike":
 					if ($this->togglePropertyEnabled($property)) {
 						$type[] = $this::DOCX_TEXT_STRIKETHROUGH;
 					}
