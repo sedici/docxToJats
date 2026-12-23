@@ -172,7 +172,8 @@ class DOCXArchive extends \ZipArchive {
 		if ($index === false) return null;
 		$data = $this->getFromIndex($index);
 		$xml = new \DOMDocument();
-		$xml->loadXML($data, LIBXML_NOENT | LIBXML_XINCLUDE | LIBXML_NOERROR | LIBXML_NOWARNING);
+		// The parts of a DOCX need no other options
+		$xml->loadXML($data, LIBXML_NOERROR | LIBXML_NOWARNING);
 		return $xml;
 	}
 
