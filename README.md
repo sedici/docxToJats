@@ -15,7 +15,7 @@ PHP 8.2 or later with the `zip`, `dom`, `json` and `curl` extensions. The Compos
 ## Installation
 
 ```bash
-git clone --recurse-submodules -b dev-3_5 https://github.com/sedici/docxToJats.git
+git clone --recurse-submodules -b dev https://github.com/sedici/docxToJats.git
 ```
 
 ## Usage

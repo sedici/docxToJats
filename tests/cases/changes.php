@@ -42,7 +42,7 @@ return [
 		'uno|tres',
 		$body('<w:tbl><w:tblGrid><w:gridCol/></w:tblGrid><w:tr>' . $cell($p($r('uno'))) . '</w:tr>' .
 			'<w:tr><w:trPr><w:del w:id="6"/></w:trPr>' . $cell($p($del('dos'))) . '</w:tr>' .
-			'<w:tr><w:trPr><w:ins w:id="7"/></w:trPr>' . $cell($p($ins($r('tres')))) . '</w:tr></w:tbl>', '//td//p'),
+			'<w:tr><w:trPr><w:ins w:id="7"/></w:trPr>' . $cell($p($ins($r('tres')))) . '</w:tr></w:tbl>', '//tr//p'),
 	],
 	'previous formatting is ignored' => fn () => [
 		'<p>normal</p>',
