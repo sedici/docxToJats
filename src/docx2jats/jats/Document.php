@@ -63,9 +63,13 @@ class Document extends \DOMDocument {
 		'referências', 'referências bibliográficas',
 	);
 
-	public function __construct(DOCXArchive $docxArchive) {
+	/** @var string style of the references written as text: 'apa' or 'ieee' */
+	protected string $citationStyle = 'apa';
+
+	public function __construct(DOCXArchive $docxArchive, string $citationStyle = 'apa') {
 		parent::__construct('1.0', 'utf-8');
 		$this->docxArchive = $docxArchive;
+		$this->citationStyle = $citationStyle;
 		$this->preserveWhiteSpace = false;
 		$this->formatOutput = true;
 
@@ -331,7 +335,7 @@ class Document extends \DOMDocument {
 		if (!empty($parserReferences)) {
 			// The citation parser builds the ref-list. It uses the array keys as ids
 			// ("parser_" . key), so the ids are renamed to the ones used by the citations.
-			$referencesManager = new ReferencesManager($this, $this->back, $parserReferences);
+			$referencesManager = new ReferencesManager($this, $this->back, $parserReferences, $this->citationStyle);
 			$refList = $this->back->getElementsByTagName('ref-list')->item(0);
 			foreach ($refList->getElementsByTagName('ref') as $refEl) {
 				$id = $refEl->getAttribute('id');
