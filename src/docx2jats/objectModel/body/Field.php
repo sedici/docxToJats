@@ -42,6 +42,12 @@ class Field extends DataObject {
 	public $figureIdRef = 0;
 
 	/**
+	 * @var $formulaIdRef int
+	 * @brief the reference to an equation that the field contains
+	 */
+	public $formulaIdRef = 0;
+
+	/**
 	 * @param Par|InfoBlock $parent
 	 */
 	public function __construct(\DOMElement $domElement, Document $ownerDocument, DataObject $parent) {

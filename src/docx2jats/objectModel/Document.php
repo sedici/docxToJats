@@ -10,11 +10,13 @@
  */
 
 use docx2jats\jats\Figure;
+use docx2jats\OmmlToTex;
 use docx2jats\objectModel\DataObject;
 use docx2jats\objectModel\body\Par;
 use docx2jats\objectModel\body\Table;
 use docx2jats\objectModel\body\Image;
 use docx2jats\objectModel\body\Reference;
+use docx2jats\objectModel\body\Formula;
 
 class Document {
 	const SECT_NESTED_LEVEL_LIMIT = 5; // limit the number of possible levels for sections
@@ -54,6 +56,7 @@ class Document {
 	// Set unique IDs for tables and figure in order of appearance
 	private $currentFigureId = 1;
 	private $currentTableId = 1;
+	private $currentFormulaId = 1;
 
 	/**
 	 * @var $parsHaveBookmarks array
@@ -63,6 +66,7 @@ class Document {
 	private $elsHavefldCharRefs = array();
 	private $elsAreTables = array();
 	private $elsAreFigures = array();
+	private $elsAreFormulas = array();
 
 	/**
 	 * @var array bookmark id => name
@@ -91,6 +95,7 @@ class Document {
 		}
 
 		self::$xpath = new \DOMXPath($params["ooxmlDocument"]);
+		self::$xpath->registerNamespace("m", OmmlToTex::M_NS);
 		$this->findBookmarks();
 
 		$childNodes = self::$xpath->query("//w:body/child::node()");
@@ -158,15 +163,25 @@ class Document {
 								$this->addReference($reference);
 							}
 						} else {
-							$content[] = $par;
-						}
-
-						if ($par->hasBookmarks) {
-							$this->elsHavefldCharRefs[] = count($content)-1;
+							foreach ($par->splitFormulas() as $block) {
+								if ($block instanceof Formula) {
+									$this->addFormula($block, $content);
+									continue;
+								}
+								$content[] = $block;
+								if ($block->hasBookmarks || $block->fldCharRefPos) {
+									$this->elsHavefldCharRefs[] = count($content)-1;
+								}
+							}
 						}
 					}
 					break;
 				case "w:tbl":
+					// An equation and its number are often aligned with a table of one row
+					if ($formula = $this->getNumberedFormula($childNode)) {
+						$this->addFormula($formula, $content);
+						break;
+					}
 					$table = new Table($childNode, $this);
 					$content[] = $table;
 					$this->elsAreTables[] = count($content)-1;
@@ -301,6 +316,34 @@ class Document {
 	}
 
 
+	private function addFormula(Formula $formula, array &$content): void {
+		$formula->setId($this->currentFormulaId++);
+		$content[] = $formula;
+		$this->elsAreFormulas[] = count($content)-1;
+	}
+
+	/**
+	 * The equation of a table of one row that only has one equation and, optionally, its number
+	 */
+	private function getNumberedFormula(\DOMElement $table): ?Formula {
+		if (self::$xpath->query('w:tr', $table)->length !== 1) return null;
+		$math = self::$xpath->query('.//m:oMath', $table);
+		if ($math->length !== 1 || self::$xpath->query('.//w:drawing|.//w:object|.//w:pict', $table)->length) return null;
+
+		$rest = '';
+		foreach (self::$xpath->query('.//w:t[not(ancestor::m:oMath)]', $table) as $text) $rest .= $text->nodeValue;
+		$label = Formula::parseLabel($rest);
+		if (trim($rest) !== '' && $label === null) return null;
+
+		$formula = new Formula($math[0], $this);
+		if ($formula->getContent() === '') return null;
+		if ($label !== null) $formula->setLabel($label);
+		$names = [];
+		foreach (self::$xpath->query('.//w:bookmarkStart/@w:name', $table) as $name) $names[] = $name->nodeValue;
+		$formula->setBookmarkIds($names);
+		return $formula;
+	}
+
 	private function isDrawing($childNode): bool {
 		$element = Document::$xpath->query("w:r//w:drawing", $childNode)[0];
 		if ($element) return true;
@@ -377,6 +420,7 @@ class Document {
 		// Find and map tables' and figures' bookmarks
 		$refTableMap = $this->getBookmarkCaptionMapping($this->elsAreTables);
 		$refFigureMap = $this->getBookmarkCaptionMapping($this->elsAreFigures);
+		$refFormulaMap = $this->getBookmarkCaptionMapping($this->elsAreFormulas);
 
 		// Find bookmark refs
 		foreach ($this->elsHavefldCharRefs as $parKeyWithBookmark) {
@@ -395,6 +439,13 @@ class Document {
 				foreach ($refFigureMap as $figureId => $figureRefs) {
 					if (in_array($field->getFldCharRefId(), $figureRefs)) {
 						$field->figureIdRef = $figureId;
+					}
+				}
+
+				// Set links to equations
+				foreach ($refFormulaMap as $formulaId => $formulaRefs) {
+					if (in_array($field->getFldCharRefId(), $formulaRefs)) {
+						$field->formulaIdRef = $formulaId;
 					}
 				}
 			}

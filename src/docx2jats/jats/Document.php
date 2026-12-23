@@ -236,6 +236,13 @@ class Document extends \DOMDocument {
 							}
 						}
 						break;
+					case "docx2jats\objectModel\body\Formula":
+						foreach ($sectionsOrBody as $section) {
+							if ($contentId === $section->getAttribute('id') || $section->nodeName === "body") {
+								$section->appendChild(Formula::createDisplay($this, $content));
+							}
+						}
+						break;
 					case "docx2jats\objectModel\body\Image":
 						foreach ($sectionsOrBody as $section) {
 							if ($contentId === $section->getAttribute('id') || $section->nodeName === "body") {

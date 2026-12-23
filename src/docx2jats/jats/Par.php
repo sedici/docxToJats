@@ -11,6 +11,7 @@
 
 use docx2jats\objectModel\body\Field;
 use docx2jats\objectModel\DataObject;
+use docx2jats\objectModel\body\Formula as FormulaObject;
 use docx2jats\jats\Text as JatsText;
 
 class Par extends Element {
@@ -23,13 +24,17 @@ class Par extends Element {
 		$prevTextRefs = [];
 		$openParentheses = 0;
 		foreach ($this->getDataObject()->getContent() as $content) {
-			if (get_class($content) === 'docx2jats\objectModel\body\Field') {
+			if ($content instanceof FormulaObject) {
+				$this->appendChild(Formula::createInline($this->ownerDocument, $content));
+				$openParentheses = 0;
+				$prevTextRefs = [];
+			} elseif (get_class($content) === 'docx2jats\objectModel\body\Field') {
 				// Write links to references from Zotero and Mendeley plugin for MS Word
 				if ($content->getType() === Field::DOCX_FIELD_CSL) {
 					$this->appendCitation(array_values($content->getRefIds()));
 				}
 				// Write links to table and figures
-				elseif ($content->getType() === Field::DOCX_FIELD_BOOKMARK_REF) {
+				elseif ($content->getType() === Field::DOCX_FIELD_BOOKMARK_REF && ($content->tableIdRef || $content->figureIdRef || $content->formulaIdRef)) {
 					$refEl = $this->ownerDocument->createElement('xref');
 					$this->appendChild($refEl);
 					foreach ($content->getContent() as $text) { /* @var $text \docx2jats\objectModel\body\Text */
@@ -41,7 +46,14 @@ class Par extends Element {
 					} elseif ($figureIdRef = $content->figureIdRef) {
 						$refEl->setAttribute('ref-type', 'fig');
 						$refEl->setAttribute('rid', Figure::JATS_FIGURE_ID_PREFIX . $figureIdRef);
+					} elseif ($formulaIdRef = $content->formulaIdRef) {
+						$refEl->setAttribute('ref-type', 'disp-formula');
+						$refEl->setAttribute('rid', Formula::JATS_FORMULA_ID_PREFIX . $formulaIdRef);
 					}
+				}
+				// Other fields (numbering, dates, references to other parts of the text...): their text
+				else {
+					foreach ($content->getContent() as $text) JatsText::extractText($text, $this);
 				}
 				$prevTextRefs = []; // restart track of refs from Mendeley LW plugin
 			} else {
