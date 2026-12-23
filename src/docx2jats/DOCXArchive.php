@@ -98,7 +98,8 @@ class DOCXArchive extends \ZipArchive {
 		if ($index === false) return null;
 		$data = $this->getFromIndex($index);
 		$xml = new \DOMDocument();
-		$xml->loadXML($data, LIBXML_NOENT | LIBXML_XINCLUDE | LIBXML_NOERROR | LIBXML_NOWARNING);
+		// Entities are not replaced: a crafted DOCX could include files of the server (XXE)
+		$xml->loadXML($data, LIBXML_NOERROR | LIBXML_NOWARNING);
 		return $xml;
 	}
 
