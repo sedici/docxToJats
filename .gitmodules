@@ -1,3 +1,4 @@
 [submodule "citation-parser-ojs"]
 	path = citation-parser-ojs
 	url = https://github.com/sedici/citation-parser-ojs.git
+	branch = dev-3_5

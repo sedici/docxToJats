@@ -15,7 +15,7 @@ PHP 8.2 or later with the `zip`, `dom`, `json` and `curl` extensions. The Compos
 ## Installation
 
 ```bash
-git clone --recurse-submodules -b migrate-to-3-5 https://github.com/sedici/docxToJats.git
+git clone --recurse-submodules -b dev-3_5 https://github.com/sedici/docxToJats.git
 ```
 
 ## Usage
@@ -45,7 +45,7 @@ $docx->getMediaFiles('output/');
 
 The article metadata (`front`) is left almost empty, because a DOCX does not identify it. docxConverter and XMLMetadataBuilder take it from OJS.
 
-See the [supported content](https://github.com/sedici/docxConverter#supported-content) and [how to prepare a DOCX](https://github.com/sedici/docxConverter/blob/migrate-to-3-5/docs/preparing-docx.md).
+See the [supported content](https://github.com/sedici/docxConverter#supported-content) and [how to prepare a DOCX](https://github.com/sedici/docxConverter/blob/dev-3_5/docs/preparing-docx.md).
 
 ## Development
 
